@@ -1,0 +1,435 @@
+{
+  "schema_version": "1.0",
+  "techniques": [
+    {
+      "technique_id": "T1566.002",
+      "tactic_tr": "İlk Erişim (Initial Access)",
+      "tactic_en": "Initial Access",
+      "name_tr": "Oltalama Bağlantısı (Spearphishing Link)",
+      "name_en": "Spearphishing Link",
+      "summary_tr": "Kullanıcıyı kimlik avı veya zararlı yük indirme sayfasına yönlendiren şüpheli bağlantı/alan adı tespit edildi.",
+      "summary_en": "Suspicious URL or lookalike domain aiming to lure the user to a phishing or malware landing page.",
+      "playbook_steps": [
+        {
+          "id": "verify_url_offline",
+          "phase": "Triage",
+          "title_tr": "Bağlantıyı tıklamadan çevrimdışı incele",
+          "title_en": "Inspect link offline without clicking",
+          "detail_tr": "URL'yi etkisizleştirilmiş (defanged) biçimde inceleyin; Punycode/Homograph ve alan adı yaşını doğrulayın.",
+          "detail_en": "Review the defanged URL; check Punycode/Homograph anomalies and domain mismatch."
+        },
+        {
+          "id": "check_click_exposure",
+          "phase": "Investigation",
+          "title_tr": "Kullanıcının bağlantıya tıklayıp tıklamadığını doğrula",
+          "title_en": "Confirm whether the user clicked the link",
+          "detail_tr": "Tarayıcı geçmişi veya ağ günlüklerinde hedef alan adına erişim olup olmadığını kontrol edin.",
+          "detail_en": "Verify browser history or proxy logs for any visits to the target domain."
+        },
+        {
+          "id": "cross_check_iocs",
+          "phase": "Investigation",
+          "title_tr": "Alan adını yerel IOC ve feed önbelleğinde çapraz kontrol et",
+          "title_en": "Cross-check domain against local IOC & threat feeds",
+          "detail_tr": "Aynı alan adı veya IP'nin başka olaylarda geçip geçmediğini CVE & IOC İstihbaratı sekmesinden sorgulayın.",
+          "detail_en": "Search the IOC Intelligence tab for related incidents sharing the same domain or IP."
+        },
+        {
+          "id": "reset_exposed_sessions",
+          "phase": "Containment",
+          "title_tr": "Bilgi girildiyse parola ve aktif oturumları yenile",
+          "title_en": "Reset credentials and revoke sessions if exposed",
+          "detail_tr": "Kullanıcı sayfaya bilgi girdiyse ilgili hesabın parolasını değiştirip MFA/oturum yenilemesi yapın.",
+          "detail_en": "If credentials were entered, rotate the account password and revoke active sessions."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1566.001",
+      "tactic_tr": "İlk Erişim (Initial Access)",
+      "tactic_en": "Initial Access",
+      "name_tr": "Oltalama Eki (Spearphishing Attachment)",
+      "name_en": "Spearphishing Attachment",
+      "summary_tr": "E-posta içinde tehlikeli uzantılı, çift uzantılı, makro içeren veya sahte dosya eki saptandı.",
+      "summary_en": "Email containing a dangerous, double-extension, macro-enabled, or masquerading attachment.",
+      "playbook_steps": [
+        {
+          "id": "do_not_open_attachment",
+          "phase": "Containment",
+          "title_tr": "Eki açma veya makroları etkinleştirme",
+          "title_en": "Do not open the attachment or enable macros",
+          "detail_tr": "Dosyayı yalnızca salt okunur statik analiz panelinde inceleyin; çalıştırmayın.",
+          "detail_en": "Keep the file read-only in the static analysis panel; never execute or enable macros."
+        },
+        {
+          "id": "check_sender_auth",
+          "phase": "Triage",
+          "title_tr": "SPF / DKIM / DMARC ve Reply-To başlıklarını doğrula",
+          "title_en": "Verify SPF / DKIM / DMARC and Reply-To headers",
+          "detail_tr": "Gönderen alan adı sahteciliği (spoofing) ve yanıt adresi uyuşmazlığını kontrol edin.",
+          "detail_en": "Inspect authentication headers for sender spoofing or Reply-To domain mismatch."
+        },
+        {
+          "id": "check_hash_intel",
+          "phase": "Investigation",
+          "title_tr": "Ek SHA-256 özetini yerel IOC kayıtlarında ara",
+          "title_en": "Check attachment SHA-256 against local IOC records",
+          "detail_tr": "Çıkarılan SHA-256 özetinin çevrimdışı tehdit feed'lerinde veya geçmiş olaylarda olup olmadığını kontrol edin.",
+          "detail_en": "Search the extracted SHA-256 hash in offline threat feeds and historical incidents."
+        },
+        {
+          "id": "notify_recipients",
+          "phase": "Recovery",
+          "title_tr": "Diğer alıcıları ve e-posta yöneticisini bilgilendir",
+          "title_en": "Notify affected recipients and mail administrators",
+          "detail_tr": "Aynı e-postanın başka kullanıcılara ulaşıp ulaşmadığını teyit edip bağımsız kanaldan uyarın.",
+          "detail_en": "Verify if other mailboxes received the same message and alert users via an independent channel."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1598",
+      "tactic_tr": "Keşif / Bilgi Toplama (Reconnaissance)",
+      "tactic_en": "Reconnaissance",
+      "name_tr": "Kimlik Bilgisi ve OTP Avcılığı (Phishing for Information)",
+      "name_en": "Phishing for Information",
+      "summary_tr": "Parola, OTP/SMS doğrulama kodu, banka/kart bilgisi veya acil ödeme talep eden sosyal mühendislik girişimi.",
+      "summary_en": "Social engineering attempt requesting credentials, OTP/SMS codes, banking details, or urgent payment.",
+      "playbook_steps": [
+        {
+          "id": "verify_out_of_band",
+          "phase": "Triage",
+          "title_tr": "Talebi bağımsız ve resmi kanaldan doğrula",
+          "title_en": "Verify the request via an official out-of-band channel",
+          "detail_tr": "Mesajdaki telefon/bağlantı yerine kurumun resmi web sitesi veya bilinen telefonundan teyit alın.",
+          "detail_en": "Confirm using the organization's known official number or website, never the link in the message."
+        },
+        {
+          "id": "check_credential_reuse",
+          "phase": "Containment",
+          "title_tr": "Paylaşılan parola veya OTP olup olmadığını tespit et",
+          "title_en": "Assess whether any password, OTP, or card data was shared",
+          "detail_tr": "Paylaşım olduysa ilgili hesaplarda parola değişimi, kart bloke veya banka bildirimi başlatın.",
+          "detail_en": "If disclosed, initiate immediate password rotation, card block, or bank fraud reporting."
+        },
+        {
+          "id": "audit_recent_logins",
+          "phase": "Investigation",
+          "title_tr": "Son oturum ve güvenlik hareketlerini kontrol et",
+          "title_en": "Review recent account sign-ins and security activity",
+          "detail_tr": "Yetkisiz oturum açma, yönlendirme kuralı veya yeni MFA cihazı eklenip eklenmediğine bakın.",
+          "detail_en": "Check for unauthorized sign-ins, inbox forwarding rules, or newly added MFA devices."
+        },
+        {
+          "id": "document_case_notes",
+          "phase": "Recovery",
+          "title_tr": "Bulguları analist notlarına kaydet ve olayı sınıflandır",
+          "title_en": "Document findings in analyst notes and classify incident",
+          "detail_tr": "Karar gerekçesini olay notlarına ekleyip durumu güncelleyin (İnceleniyor / Çözüldü).",
+          "detail_en": "Record triage rationale in incident notes and update lifecycle status."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1059.001",
+      "tactic_tr": "Çalıştırma (Execution)",
+      "tactic_en": "Execution",
+      "name_tr": "PowerShell Komut / Betik Yürütme",
+      "name_en": "PowerShell",
+      "summary_tr": "Kodlanmış (-EncodedCommand), bellekte çalıştırılan (IEX) veya uzak indiricili (DownloadString) PowerShell etkinliği.",
+      "summary_en": "Encoded (-EncodedCommand), in-memory (IEX), or remote-download (DownloadString) PowerShell activity.",
+      "playbook_steps": [
+        {
+          "id": "inspect_scriptblock",
+          "phase": "Triage",
+          "title_tr": "Event ID 4104 betik bloğunu ve Base64 içeriğini çözmeden incele",
+          "title_en": "Inspect Event ID 4104 script block safely",
+          "detail_tr": "Komut satırındaki gizlenmiş parametreleri, indirilen URL'leri ve hedef dosya yollarını salt okunur analiz edin.",
+          "detail_en": "Review obfuscated parameters, referenced URLs, and target paths read-only without executing."
+        },
+        {
+          "id": "trace_parent_process",
+          "phase": "Investigation",
+          "title_tr": "Üst süreci (Parent Process) ve aktif bağlantıları kontrol et",
+          "title_en": "Trace parent process and active outbound connections",
+          "detail_tr": "Canlı Bağlantı & Süreç Avcısı sekmesinden PowerShell veya şüpheli süreçlerin dış bağlantılarını inceleyin.",
+          "detail_en": "Check the Live Connection & Process Hunter tab for outbound connections from PowerShell or child processes."
+        },
+        {
+          "id": "check_persistence_artifacts",
+          "phase": "Investigation",
+          "title_tr": "Zamanlanmış görev, servis veya başlangıç kalıcılığı ara",
+          "title_en": "Check for scheduled task, service, or startup persistence",
+          "detail_tr": "Son 24 saat olay günlüğünde 7045 servis kurulumu veya yeni hesap (4720) eşzamanlılığına bakın.",
+          "detail_en": "Correlate with last-24h Event Logs for concurrent Event ID 7045 service installs or 4720 accounts."
+        },
+        {
+          "id": "escalate_endpoint_containment",
+          "phase": "Containment",
+          "title_tr": "Yetkisiz betik doğrulanırsa uç nokta izolasyonu planla",
+          "title_en": "Plan endpoint isolation if unauthorized execution is confirmed",
+          "detail_tr": "Yönetici ekiple birlikte ağ izolasyonu ve çevrimdışı zararlı taraması uygulayın.",
+          "detail_en": "Coordinate network isolation and offline AV/EDR remediation with system administrators."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1543.003",
+      "tactic_tr": "Kalıcılık (Persistence)",
+      "tactic_en": "Persistence",
+      "name_tr": "Windows Servisi Kurulumu (Event 7045)",
+      "name_en": "Windows Service",
+      "summary_tr": "Sistemde yeni bir Windows servisi (Event ID 7045) kuruldu; özellikle geçici/kullanıcı dizini veya betik yolları risklidir.",
+      "summary_en": "A new Windows service (Event ID 7045) was installed; binaries in Temp/AppData or script commands are high risk.",
+      "playbook_steps": [
+        {
+          "id": "verify_service_binary",
+          "phase": "Triage",
+          "title_tr": "Servis adını, çalıştırılabilir yolunu ve dijital imzasını doğrula",
+          "title_en": "Verify service name, binary path, and digital signature",
+          "detail_tr": "Servisin bilinen bir yazılım güncellemesine ait olup olmadığını ve yolun Temp/Public altında olmadığını kontrol edin.",
+          "detail_en": "Confirm whether the binary belongs to legitimate software and is not located under Temp/Public."
+        },
+        {
+          "id": "static_analyze_binary",
+          "phase": "Investigation",
+          "title_tr": "Servis dosyasını statik analiz panelinde salt okunur tara",
+          "title_en": "Run read-only static analysis on the service binary",
+          "detail_tr": "Dosyanın SHA-256 özetini, entropisini ve yerel desen kural eşleşmelerini kontrol edin.",
+          "detail_en": "Inspect the binary's SHA-256 hash, entropy, and local pattern rule matches."
+        },
+        {
+          "id": "correlate_install_time",
+          "phase": "Investigation",
+          "title_tr": "Kurulum zamanını diğer olaylarla ilişkilendir",
+          "title_en": "Correlate installation timestamp with related events",
+          "detail_tr": "Aynı dakikalarda 4104 PowerShell, 4625 başarısız oturum veya yeni indirme olup olmadığına bakın.",
+          "detail_en": "Check for concurrent 4104 PowerShell scripts, 4625 logons, or recent downloads around the same time."
+        },
+        {
+          "id": "document_remediation_plan",
+          "phase": "Containment",
+          "title_tr": "Yetkisiz servisse yönetici kanalından devre dışı bırakma talep et",
+          "title_en": "Request administrative disablement if unauthorized",
+          "detail_tr": "Servis yetkisizse değişiklik kaydı açarak sistem yöneticisinin güvenli biçimde kaldırmasını sağlayın.",
+          "detail_en": "Escalate to administrators for controlled service disablement and forensic preservation."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1070.001",
+      "tactic_tr": "Savunma Atlatma (Defense Evasion)",
+      "tactic_en": "Defense Evasion",
+      "name_tr": "Windows Olay Günlüğü Temizleme (Event 104 / 1102)",
+      "name_en": "Clear Windows Event Logs",
+      "summary_tr": "System (104) veya Security (1102) olay günlüğü temizlendi; iz silme (anti-forensics) göstergesi olabilir.",
+      "summary_en": "System (104) or Security (1102) event log was cleared, a strong indicator of potential anti-forensics.",
+      "playbook_steps": [
+        {
+          "id": "identify_clearing_account",
+          "phase": "Triage",
+          "title_tr": "Günlüğü temizleyen kullanıcı hesabını ve zamanı tespit et",
+          "title_en": "Identify the account and timestamp that cleared the log",
+          "detail_tr": "Planlı bir bakım/yedekleme penceresi olup olmadığını sistem yöneticisinden teyit edin.",
+          "detail_en": "Confirm with administrators whether a scheduled maintenance or log rotation task occurred."
+        },
+        {
+          "id": "preserve_remaining_telemetry",
+          "phase": "Containment",
+          "title_tr": "Kalan günlükleri ve yerel SOC kayıtlarını koruma altına al",
+          "title_en": "Preserve remaining logs and local SOC records",
+          "detail_tr": "PowerShell/System günlüklerini ve Kalkan AI olay kayıtlarını dışa aktarıp salt okunur arşivleyin.",
+          "detail_en": "Export remaining PowerShell/System logs and Kalkan AI records for forensic preservation."
+        },
+        {
+          "id": "hunt_lateral_or_persistence",
+          "phase": "Investigation",
+          "title_tr": "Temizleme öncesi/sonrası servis, hesap ve ağ izlerini tara",
+          "title_en": "Hunt for concurrent service, account, and network activity",
+          "detail_tr": "Canlı Bağlantı Avcısı ve Sistem Envanteri ile olağandışı süreç/bağlantı kontrolü yapın.",
+          "detail_en": "Use Live Connection Hunter and System Inventory to inspect unusual processes or outbound connections."
+        },
+        {
+          "id": "escalate_critical_incident",
+          "phase": "Recovery",
+          "title_tr": "Yetkisizse olayı kritik öncelikle üst SOC ekibine yükselt",
+          "title_en": "Escalate as a high-priority incident if unauthorized",
+          "detail_tr": "İz silme doğrulandığında tam adli inceleme ve yönetici hesap parolası yenilemesi başlatın.",
+          "detail_en": "Initiate full forensic triage and privileged credential rotation if malicious clearing is confirmed."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1110",
+      "tactic_tr": "Kimlik Bilgisi Erişimi (Credential Access)",
+      "tactic_en": "Credential Access",
+      "name_tr": "Kaba Kuvvet Oturum Denemesi (Brute Force · Event 4625)",
+      "name_en": "Brute Force",
+      "summary_tr": "Son 24 saatte eşik değerin üzerinde tekrarlayan başarısız oturum açma denemesi (Event ID 4625) saptandı.",
+      "summary_en": "Repeated failed logon attempts (Event ID 4625) above threshold detected within the last 24 hours.",
+      "playbook_steps": [
+        {
+          "id": "review_target_accounts",
+          "phase": "Triage",
+          "title_tr": "Hedeflenen kullanıcı hesaplarını ve kaynak IP/cihazı incele",
+          "title_en": "Identify targeted accounts and source host/IP",
+          "detail_tr": "Tek bir hesaba mı yoksa çoklu hesaplara mı (password spraying) deneme yapıldığını ayırın.",
+          "detail_en": "Distinguish single-account guessing from multi-account password spraying."
+        },
+        {
+          "id": "check_successful_followup",
+          "phase": "Investigation",
+          "title_tr": "Başarısız denemeler sonrası başarılı oturum olup olmadığını doğrula",
+          "title_en": "Verify whether any subsequent logon succeeded",
+          "detail_tr": "Hedef hesapta yetkisiz erişim veya olağandışı saatlerde oturum açma belirtisi arayın.",
+          "detail_en": "Check for signs of unauthorized access or off-hours activity on targeted accounts."
+        },
+        {
+          "id": "verify_lockout_mfa",
+          "phase": "Containment",
+          "title_tr": "Hesap kilitleme politikası ve MFA durumunu gözden geçir",
+          "title_en": "Review account lockout policy and MFA coverage",
+          "detail_tr": "RDP/SMB gibi dışa açık servislerin gereksiz erişime kapalı olduğunu doğrulayın.",
+          "detail_en": "Confirm that exposed remote logon surfaces (RDP/SMB) are restricted and MFA is enforced."
+        },
+        {
+          "id": "cross_check_source_ip",
+          "phase": "Investigation",
+          "title_tr": "Kaynak IP adresini yerel IOC istihbaratında sorgula",
+          "title_en": "Query source IP against local IOC intelligence",
+          "detail_tr": "Bilinen saldırgan IP eşleşmesi varsa güvenlik duvarı/ağ ekibine bildirin.",
+          "detail_en": "Check local IOC records and notify network defenders if the source IP is known malicious."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1136.001",
+      "tactic_tr": "Kalıcılık (Persistence)",
+      "tactic_en": "Persistence",
+      "name_tr": "Yerel Kullanıcı Hesabı Oluşturma (Event 4720)",
+      "name_en": "Local Account",
+      "summary_tr": "Cihazda yeni bir yerel kullanıcı hesabı (Event ID 4720) oluşturuldu; yetkisiz kalıcılık mekanizması olabilir.",
+      "summary_en": "A new local user account (Event ID 4720) was created, which may indicate unauthorized persistence.",
+      "playbook_steps": [
+        {
+          "id": "verify_account_authorization",
+          "phase": "Triage",
+          "title_tr": "Hesabın yetkili bir değişiklik talebiyle açıldığını doğrula",
+          "title_en": "Confirm whether the new account was authorized",
+          "detail_tr": "Hesabı oluşturan aktör hesabı ve sistem yöneticisi kayıtlarıyla karşılaştırın.",
+          "detail_en": "Compare the creator account and timestamp against approved IT change tickets."
+        },
+        {
+          "id": "check_admin_group_membership",
+          "phase": "Investigation",
+          "title_tr": "Yeni hesabın Administrators veya RDP gruplarına eklenip eklenmediğine bak",
+          "title_en": "Check if the account was added to privileged groups",
+          "detail_tr": "Yetki yükseltme veya uzak masaüstü erişimi verilip verilmediğini denetleyin.",
+          "detail_en": "Inspect local Administrators and Remote Desktop Users group memberships."
+        },
+        {
+          "id": "review_related_events",
+          "phase": "Investigation",
+          "title_tr": "Eşzamanlı servis (7045) veya PowerShell (4104) olaylarını incele",
+          "title_en": "Correlate with concurrent 7045 or 4104 events",
+          "detail_tr": "Hesap oluşturmanın bir betik veya uzaktan erişim sonrası yapılıp yapılmadığını belirleyin.",
+          "detail_en": "Determine whether account creation followed suspicious script execution or remote access."
+        },
+        {
+          "id": "plan_account_removal",
+          "phase": "Containment",
+          "title_tr": "Yetkisizse yönetici eliyle hesabı devre dışı bıraktır",
+          "title_en": "Escalate to disable unauthorized account",
+          "detail_tr": "Kanıtları kaydettikten sonra sistem yöneticisinin hesabı devre dışı bırakmasını sağlayın.",
+          "detail_en": "After preserving evidence, coordinate administrative disablement of the unauthorized account."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1071",
+      "tactic_tr": "Komuta ve Kontrol (Command and Control)",
+      "tactic_en": "Command and Control",
+      "name_tr": "Uygulama Katmanı Protokolü / Zararlı IOC Eşleşmesi",
+      "name_en": "Application Layer Protocol",
+      "summary_tr": "Yerel tehdit istihbaratı, çevrimdışı feed veya harici itibar önbelleğinde zararlı/şüpheli IOC eşleşmesi bulundu.",
+      "summary_en": "Indicator matched a malicious or suspicious record in local threat intel, offline feeds, or reputation cache.",
+      "playbook_steps": [
+        {
+          "id": "inspect_ioc_provenance",
+          "phase": "Triage",
+          "title_tr": "IOC eşleşmesinin kaynağını ve güven skorunu incele",
+          "title_en": "Review IOC match provenance and confidence score",
+          "detail_tr": "Eşleşmenin çevrimdışı feed'den mi yoksa önbelleklenmiş harici sağlayıcıdan mı geldiğini kontrol edin.",
+          "detail_en": "Check whether the verdict comes from an offline threat feed or cached external reputation."
+        },
+        {
+          "id": "check_live_connections",
+          "phase": "Investigation",
+          "title_tr": "Hedef IP/alan adına aktif bağlantı olup olmadığını kontrol et",
+          "title_en": "Check for active connections to the indicator",
+          "detail_tr": "Canlı Bağlantı & Süreç Avcısı ile ilgili dış IP'ye bağlı çalışan süreç olup olmadığını doğrulayın.",
+          "detail_en": "Use Live Connection & Process Hunter to verify whether any process communicates with the IP."
+        },
+        {
+          "id": "correlate_multi_incidents",
+          "phase": "Investigation",
+          "title_tr": "Aynı IOC ile ilişkili diğer olayları tarayın",
+          "title_en": "Inspect other incidents linked to the same IOC",
+          "detail_tr": "IOC İstihbarat Arama sekmesinden göstergenin ilk/son görülme tarihlerini ve bağlı olayları inceleyin.",
+          "detail_en": "Use IOC Intelligence Search to review first/last seen timestamps and linked incidents."
+        },
+        {
+          "id": "share_ioc_for_blocking",
+          "phase": "Containment",
+          "title_tr": "Doğrulanan zararlı IOC'yi ağ/güvenlik duvarı ekibiyle paylaş",
+          "title_en": "Share confirmed malicious IOC with network defenders",
+          "detail_tr": "Etkisizleştirilmiş (defanged) göstergeyi kurumsal engelleme listesine alınması için iletin.",
+          "detail_en": "Provide the defanged indicator to firewall/DNS administrators for controlled blocking."
+        }
+      ]
+    },
+    {
+      "technique_id": "T1204",
+      "tactic_tr": "Çalıştırma (Execution)",
+      "tactic_en": "Execution",
+      "name_tr": "Kullanıcı Yürütmesi / Riskli Dosya Yükü",
+      "name_en": "User Execution",
+      "summary_tr": "Çift uzantılı, uzantı/magic-bytes uyuşmazlığı (masquerading) veya yüksek entropi/kural eşleşmesi taşıyan şüpheli dosya.",
+      "summary_en": "Suspicious file exhibiting double extension, magic-byte masquerading, high entropy, or static rule matches.",
+      "playbook_steps": [
+        {
+          "id": "prevent_execution",
+          "phase": "Containment",
+          "title_tr": "Dosyayı çalıştırma ve kaynak indirme yolunu not et",
+          "title_en": "Prevent execution and record download source",
+          "detail_tr": "Dosyanın hangi tarayıcı, e-posta veya USB kaynağından geldiğini belirleyin; açmayın.",
+          "detail_en": "Identify how the file arrived (browser, email, removable media) and ensure it is not executed."
+        },
+        {
+          "id": "review_static_indicators",
+          "phase": "Triage",
+          "title_tr": "Magic-bytes, çift uzantı ve yerel kural bulgularını incele",
+          "title_en": "Review magic bytes, double extension, and local rule hits",
+          "detail_tr": "Statik analiz raporundaki gömülü URL/IP'leri ve eşleşen kural ailelerini kontrol edin.",
+          "detail_en": "Check embedded URLs/IPs and matched rule families in the static analysis report."
+        },
+        {
+          "id": "verify_defender_status",
+          "phase": "Investigation",
+          "title_tr": "Windows Defender koruma ve imza güncelliğini kontrol et",
+          "title_en": "Verify Windows Defender protection and signature age",
+          "detail_tr": "Sistem ve Güvenlik sekmesinden gerçek zamanlı korumanın açık ve imzaların güncel olduğunu doğrulayın.",
+          "detail_en": "Confirm in System & Security that real-time protection is active and signatures are current."
+        },
+        {
+          "id": "quarantine_via_approved_tool",
+          "phase": "Recovery",
+          "title_tr": "Zararlı doğrulanırsa kurumsal AV/EDR ile güvenli temizlik yap",
+          "title_en": "Remediate via approved AV/EDR if confirmed malicious",
+          "detail_tr": "SHA-256 özetini olay kaydına işledikten sonra kurumsal güvenlik aracınızla karantinaya alın.",
+          "detail_en": "Record the SHA-256 hash in the incident log, then quarantine using your approved AV/EDR tool."
+        }
+      ]
+    }
+  ]
+}

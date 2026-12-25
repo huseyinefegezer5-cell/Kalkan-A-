@@ -1,0 +1,698 @@
+"""Categorical Settings dialog with 5 sidebar sections & interactive 'How to Use' guide (PAKET 3J)."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from kalkan_ai.core.i18n import I18nManager
+from kalkan_ai.endpoint.active_sentinel import ALLOWED_IMAP_INTERVAL_MINUTES, SentinelConfig
+from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, sanitize_ui_text
+from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeMode, ThemeTokens
+from kalkan_ai.ui.desktop.widgets.glass_surface import GlassCard
+
+_GUIDE_MODULE_KEYS: tuple[str, ...] = (
+    "phishing",
+    "email",
+    "alerts",
+    "cve",
+    "logs",
+    "endpoint",
+)
+
+
+class SettingsDialog(QDialog):
+    """5-category theme-aware, i18n-synced Settings dialog:
+      0. General & Appearance
+      1. Active Sentinel (PAKET 3G)
+      2. Local AI & Privacy
+      3. Demo & Data Management
+      4. How to Use & About
+    """
+
+    language_selected = Signal(str)  # "tr" | "en"
+    theme_selected = Signal(object)  # ThemeMode
+    demo_toggle_requested = Signal()
+    sentinel_config_changed = Signal(object)  # SentinelConfig
+
+    def __init__(
+        self,
+        *,
+        tokens: ThemeTokens = LIGHT_TOKENS,
+        i18n: I18nManager | None = None,
+        demo_active: bool = False,
+        sentinel_config: SentinelConfig | None = None,
+        sentinel_status: str = "off",
+        lm_endpoint: str = "http://127.0.0.1:1234/v1",
+        db_path_text: str = "",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._tokens = tokens
+        self._i18n = i18n or I18nManager(language="tr")
+        self._demo_active = bool(demo_active)
+        self._sentinel_config: SentinelConfig = sentinel_config or SentinelConfig()
+        self._sentinel_status: str = sentinel_status or "off"
+        self._lm_endpoint: str = str(lm_endpoint or "http://127.0.0.1:1234/v1")
+        self._db_path_text: str = str(db_path_text or "")
+        self._guide_cards: list[tuple[GlassCard, QLabel, QLabel, str]] = []
+
+        self.setMinimumSize(680, 520)
+        self.resize(780, 590)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(12)
+
+        # Header
+        self.title_label = QLabel()
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.title_label.setProperty("role", "page-title")
+        root.addWidget(self.title_label)
+
+        self.subtitle_label = QLabel()
+        self.subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.subtitle_label.setProperty("role", "subtitle")
+        self.subtitle_label.setWordWrap(True)
+        root.addWidget(self.subtitle_label)
+
+        # Body: Left Category Sidebar + Right Stacked Scrollable Pages
+        body = QHBoxLayout()
+        body.setSpacing(14)
+
+        self.category_list = QListWidget()
+        self.category_list.setFixedWidth(205)
+        self.category_list.setSpacing(4)
+        for _ in range(5):
+            self.category_list.addItem("")
+        self.category_list.currentRowChanged.connect(self._on_category_changed)
+        body.addWidget(self.category_list)
+
+        self.category_stack = QStackedWidget()
+        self.category_stack.addWidget(self._wrap_scroll(self._build_general_page()))
+        self.category_stack.addWidget(self._wrap_scroll(self._build_sentinel_page()))
+        self.category_stack.addWidget(self._wrap_scroll(self._build_privacy_page()))
+        self.category_stack.addWidget(self._wrap_scroll(self._build_demo_data_page()))
+        self.category_stack.addWidget(self._wrap_scroll(self._build_guide_page()))
+        body.addWidget(self.category_stack, 1)
+        root.addLayout(body, 1)
+
+        # Footer
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.close_button = QPushButton()
+        self.close_button.setProperty("variant", "ghost")
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.clicked.connect(self.close)
+        footer.addWidget(self.close_button)
+        root.addLayout(footer)
+
+        self.category_list.setCurrentRow(0)
+        self.retranslate_ui(self._i18n)
+        self.sync_state(
+            language=self._i18n.language,
+            theme_mode=tokens.mode,
+            demo_active=self._demo_active,
+            sentinel_config=self._sentinel_config,
+            sentinel_status=self._sentinel_status,
+            lm_endpoint=self._lm_endpoint,
+            db_path_text=self._db_path_text,
+        )
+        self.apply_theme(tokens)
+
+    @staticmethod
+    def _wrap_scroll(inner: QWidget) -> QScrollArea:
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setWidget(inner)
+        return sa
+
+    # ------------------------------------------------------------------
+    # Category 0: General & Appearance
+    # ------------------------------------------------------------------
+    def _build_general_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 4, 8, 8)
+        lay.setSpacing(12)
+
+        self.appearance_card = GlassCard(elevated=True)
+        ac_l = QVBoxLayout(self.appearance_card)
+        ac_l.setContentsMargins(16, 14, 16, 14)
+        ac_l.setSpacing(10)
+
+        self.appearance_section_label = QLabel()
+        self.appearance_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.appearance_section_label.setProperty("role", "section-title")
+        ac_l.addWidget(self.appearance_section_label)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.language_row_label = QLabel()
+        self.language_row_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.language_combo = QComboBox()
+        self.language_combo.setMinimumHeight(34)
+        self.language_combo.addItem("Türkçe (TR)", "tr")
+        self.language_combo.addItem("English (EN)", "en")
+        self.language_combo.currentIndexChanged.connect(self._on_language_combo_changed)
+        form.addRow(self.language_row_label, self.language_combo)
+
+        self.theme_row_label = QLabel()
+        self.theme_row_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.theme_combo = QComboBox()
+        self.theme_combo.setMinimumHeight(34)
+        self.theme_combo.addItem("Açık Tema", ThemeMode.LIGHT.value)
+        self.theme_combo.addItem("Koyu Tema", ThemeMode.DARK.value)
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
+        form.addRow(self.theme_row_label, self.theme_combo)
+
+        ac_l.addLayout(form)
+        lay.addWidget(self.appearance_card)
+        lay.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Category 1: Active Sentinel (PAKET 3G — preserved inside extra_sections_layout)
+    # ------------------------------------------------------------------
+    def _build_sentinel_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 4, 8, 8)
+        lay.setSpacing(12)
+
+        self.extra_sections_layout = QVBoxLayout()
+        self.extra_sections_layout.setContentsMargins(0, 0, 0, 0)
+        self.extra_sections_layout.setSpacing(12)
+
+        self.sentinel_card = GlassCard(elevated=True)
+        sc_l = QVBoxLayout(self.sentinel_card)
+        sc_l.setContentsMargins(16, 14, 16, 14)
+        sc_l.setSpacing(10)
+
+        head_row = QHBoxLayout()
+        head_row.setSpacing(8)
+        self.sentinel_section_label = QLabel()
+        self.sentinel_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sentinel_section_label.setProperty("role", "section-title")
+        head_row.addWidget(self.sentinel_section_label, 1)
+
+        self.sentinel_status_label = QLabel()
+        self.sentinel_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sentinel_status_label.setProperty("role", "caption")
+        head_row.addWidget(self.sentinel_status_label)
+        sc_l.addLayout(head_row)
+
+        self.sentinel_subtitle_label = QLabel()
+        self.sentinel_subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sentinel_subtitle_label.setProperty("role", "subtitle")
+        self.sentinel_subtitle_label.setWordWrap(True)
+        sc_l.addWidget(self.sentinel_subtitle_label)
+
+        self.sentinel_downloads_check = QCheckBox()
+        self.sentinel_downloads_check.toggled.connect(self._emit_sentinel_config)
+        sc_l.addWidget(self.sentinel_downloads_check)
+
+        dir_row = QHBoxLayout()
+        dir_row.setSpacing(8)
+        self.sentinel_dir_label = QLabel()
+        self.sentinel_dir_label.setTextFormat(Qt.TextFormat.PlainText)
+        dir_row.addWidget(self.sentinel_dir_label)
+
+        self.sentinel_dir_edit = QLineEdit()
+        self.sentinel_dir_edit.setReadOnly(True)
+        dir_row.addWidget(self.sentinel_dir_edit, 1)
+
+        self.sentinel_browse_button = QPushButton()
+        self.sentinel_browse_button.setProperty("variant", "secondary")
+        self.sentinel_browse_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sentinel_browse_button.clicked.connect(self._browse_sentinel_dir)
+        dir_row.addWidget(self.sentinel_browse_button)
+        sc_l.addLayout(dir_row)
+
+        imap_row = QHBoxLayout()
+        imap_row.setSpacing(8)
+        self.sentinel_imap_check = QCheckBox()
+        self.sentinel_imap_check.toggled.connect(self._emit_sentinel_config)
+        imap_row.addWidget(self.sentinel_imap_check, 1)
+
+        self.sentinel_interval_label = QLabel()
+        self.sentinel_interval_label.setTextFormat(Qt.TextFormat.PlainText)
+        imap_row.addWidget(self.sentinel_interval_label)
+
+        self.sentinel_interval_combo = QComboBox()
+        self.sentinel_interval_combo.setMinimumHeight(32)
+        for mins in ALLOWED_IMAP_INTERVAL_MINUTES:
+            self.sentinel_interval_combo.addItem(f"{mins} dk", mins)
+        self.sentinel_interval_combo.currentIndexChanged.connect(self._emit_sentinel_config)
+        imap_row.addWidget(self.sentinel_interval_combo)
+        sc_l.addLayout(imap_row)
+
+        self.sentinel_imap_note_label = QLabel()
+        self.sentinel_imap_note_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.sentinel_imap_note_label.setProperty("role", "caption")
+        self.sentinel_imap_note_label.setWordWrap(True)
+        sc_l.addWidget(self.sentinel_imap_note_label)
+
+        self.sentinel_tray_check = QCheckBox()
+        self.sentinel_tray_check.toggled.connect(self._emit_sentinel_config)
+        sc_l.addWidget(self.sentinel_tray_check)
+
+        self.extra_sections_layout.addWidget(self.sentinel_card)
+        lay.addLayout(self.extra_sections_layout)
+        lay.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Category 2: Local AI & Privacy
+    # ------------------------------------------------------------------
+    def _build_privacy_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 4, 8, 8)
+        lay.setSpacing(12)
+
+        self.privacy_card = GlassCard(elevated=True)
+        pc_l = QVBoxLayout(self.privacy_card)
+        pc_l.setContentsMargins(16, 14, 16, 14)
+        pc_l.setSpacing(10)
+
+        self.privacy_section_label = QLabel()
+        self.privacy_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.privacy_section_label.setProperty("role", "section-title")
+        pc_l.addWidget(self.privacy_section_label)
+
+        lm_row = QHBoxLayout()
+        lm_row.setSpacing(8)
+        self.privacy_lm_label = QLabel()
+        self.privacy_lm_label.setTextFormat(Qt.TextFormat.PlainText)
+        lm_row.addWidget(self.privacy_lm_label)
+        self.privacy_lm_edit = QLineEdit()
+        self.privacy_lm_edit.setReadOnly(True)
+        lm_row.addWidget(self.privacy_lm_edit, 1)
+        pc_l.addLayout(lm_row)
+
+        self.privacy_bullets: list[QLabel] = []
+        for _ in range(3):
+            b = QLabel()
+            b.setTextFormat(Qt.TextFormat.PlainText)
+            b.setProperty("role", "subtitle")
+            b.setWordWrap(True)
+            self.privacy_bullets.append(b)
+            pc_l.addWidget(b)
+
+        lay.addWidget(self.privacy_card)
+        lay.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Category 3: Demo & Data Management
+    # ------------------------------------------------------------------
+    def _build_demo_data_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 4, 8, 8)
+        lay.setSpacing(12)
+
+        self.demo_card = GlassCard(elevated=True)
+        dc_l = QVBoxLayout(self.demo_card)
+        dc_l.setContentsMargins(16, 14, 16, 14)
+        dc_l.setSpacing(8)
+
+        self.demo_section_label = QLabel()
+        self.demo_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.demo_section_label.setProperty("role", "section-title")
+        dc_l.addWidget(self.demo_section_label)
+
+        self.demo_desc_label = QLabel()
+        self.demo_desc_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.demo_desc_label.setProperty("role", "subtitle")
+        self.demo_desc_label.setWordWrap(True)
+        dc_l.addWidget(self.demo_desc_label)
+
+        demo_row = QHBoxLayout()
+        demo_row.setSpacing(10)
+        self.demo_status_label = QLabel()
+        self.demo_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.demo_status_label.setProperty("role", "caption")
+        demo_row.addWidget(self.demo_status_label, 1)
+
+        self.demo_toggle_button = QPushButton()
+        self.demo_toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.demo_toggle_button.clicked.connect(self.demo_toggle_requested.emit)
+        demo_row.addWidget(self.demo_toggle_button)
+        dc_l.addLayout(demo_row)
+        lay.addWidget(self.demo_card)
+
+        self.data_card = GlassCard(elevated=True)
+        dt_l = QVBoxLayout(self.data_card)
+        dt_l.setContentsMargins(16, 14, 16, 14)
+        dt_l.setSpacing(8)
+        self.db_path_label = QLabel()
+        self.db_path_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.db_path_label.setProperty("role", "section-title")
+        dt_l.addWidget(self.db_path_label)
+        self.db_path_edit = QLineEdit()
+        self.db_path_edit.setReadOnly(True)
+        dt_l.addWidget(self.db_path_edit)
+        lay.addWidget(self.data_card)
+        lay.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Category 4: How to Use & About
+    # ------------------------------------------------------------------
+    def _build_guide_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(4, 4, 8, 8)
+        lay.setSpacing(10)
+
+        head_row = QHBoxLayout()
+        head_row.setSpacing(8)
+        h_col = QVBoxLayout()
+        h_col.setSpacing(2)
+        self.guide_title_label = QLabel()
+        self.guide_title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.guide_title_label.setProperty("role", "section-title")
+        h_col.addWidget(self.guide_title_label)
+
+        self.guide_subtitle_label = QLabel()
+        self.guide_subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.guide_subtitle_label.setProperty("role", "caption")
+        self.guide_subtitle_label.setWordWrap(True)
+        h_col.addWidget(self.guide_subtitle_label)
+        head_row.addLayout(h_col, 1)
+
+        self.guide_demo_button = QPushButton()
+        self.guide_demo_button.setProperty("variant", "primary")
+        self.guide_demo_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.guide_demo_button.clicked.connect(self.demo_toggle_requested.emit)
+        head_row.addWidget(self.guide_demo_button)
+        lay.addLayout(head_row)
+
+        for mod_key in _GUIDE_MODULE_KEYS:
+            card = GlassCard(elevated=True)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(14, 10, 14, 10)
+            cl.setSpacing(4)
+            t_lbl = QLabel()
+            t_lbl.setTextFormat(Qt.TextFormat.PlainText)
+            t_lbl.setProperty("role", "card-title")
+            t_lbl.setWordWrap(True)
+            cl.addWidget(t_lbl)
+            b_lbl = QLabel()
+            b_lbl.setTextFormat(Qt.TextFormat.PlainText)
+            b_lbl.setProperty("role", "subtitle")
+            b_lbl.setWordWrap(True)
+            cl.addWidget(b_lbl)
+            self._guide_cards.append((card, t_lbl, b_lbl, mod_key))
+            lay.addWidget(card)
+
+        self.guide_about_label = QLabel()
+        self.guide_about_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.guide_about_label.setProperty("role", "caption")
+        self.guide_about_label.setWordWrap(True)
+        lay.addWidget(self.guide_about_label)
+        lay.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Navigation, State Sync & Events
+    # ------------------------------------------------------------------
+    def select_category(self, index: int) -> None:
+        if 0 <= index < self.category_list.count():
+            self.category_list.setCurrentRow(index)
+
+    def _on_category_changed(self, row: int) -> None:
+        if 0 <= row < self.category_stack.count():
+            self.category_stack.setCurrentIndex(row)
+
+    def _browse_sentinel_dir(self) -> None:
+        start_dir = str(self._sentinel_config.resolved_downloads_dir())
+        picked = QFileDialog.getExistingDirectory(
+            self,
+            self._i18n.tr("sentinel.dir_picker_title"),
+            start_dir,
+        )
+        if not picked:
+            return
+        self._sentinel_config = SentinelConfig(
+            downloads_enabled=self.sentinel_downloads_check.isChecked(),
+            downloads_dir=str(picked).strip(),
+            imap_enabled=self.sentinel_imap_check.isChecked(),
+            imap_interval_minutes=int(self.sentinel_interval_combo.currentData() or 15),
+            tray_notifications=self.sentinel_tray_check.isChecked(),
+        )
+        self.sentinel_dir_edit.setText(sanitize_ui_text(self._sentinel_config.downloads_dir, max_len=240))
+        self.sentinel_config_changed.emit(self._sentinel_config)
+
+    def _emit_sentinel_config(self, *_args) -> None:
+        cfg = SentinelConfig(
+            downloads_enabled=self.sentinel_downloads_check.isChecked(),
+            downloads_dir=self._sentinel_config.downloads_dir,
+            imap_enabled=self.sentinel_imap_check.isChecked(),
+            imap_interval_minutes=int(self.sentinel_interval_combo.currentData() or 15),
+            tray_notifications=self.sentinel_tray_check.isChecked(),
+        )
+        self._sentinel_config = cfg
+        self.sentinel_config_changed.emit(cfg)
+
+    def _on_language_combo_changed(self, idx: int) -> None:
+        lang = str(self.language_combo.itemData(idx) or "tr")
+        self.language_selected.emit(lang)
+
+    def _on_theme_combo_changed(self, idx: int) -> None:
+        raw = self.theme_combo.itemData(idx)
+        if isinstance(raw, ThemeMode):
+            self.theme_selected.emit(raw)
+        elif raw in (ThemeMode.LIGHT.value, ThemeMode.DARK.value):
+            self.theme_selected.emit(ThemeMode(raw))
+
+    def sync_state(
+        self,
+        *,
+        language: str | None = None,
+        theme_mode: ThemeMode | None = None,
+        demo_active: bool | None = None,
+        sentinel_config: SentinelConfig | None = None,
+        sentinel_status: str | None = None,
+        lm_endpoint: str | None = None,
+        db_path_text: str | None = None,
+    ) -> None:
+        """Synchronize controls to live controller state without emitting feedback loops."""
+        if language is not None:
+            self.language_combo.blockSignals(True)
+            try:
+                idx = self.language_combo.findData(language)
+                if idx >= 0:
+                    self.language_combo.setCurrentIndex(idx)
+            finally:
+                self.language_combo.blockSignals(False)
+
+        if theme_mode is not None:
+            self.theme_combo.blockSignals(True)
+            try:
+                mode_val = theme_mode.value if isinstance(theme_mode, ThemeMode) else str(theme_mode)
+                idx = self.theme_combo.findData(mode_val)
+                if idx >= 0:
+                    self.theme_combo.setCurrentIndex(idx)
+            finally:
+                self.theme_combo.blockSignals(False)
+
+        if demo_active is not None:
+            self._demo_active = bool(demo_active)
+            self._refresh_demo_controls()
+
+        if sentinel_config is not None:
+            self._sentinel_config = sentinel_config
+            for w in (
+                self.sentinel_downloads_check,
+                self.sentinel_imap_check,
+                self.sentinel_interval_combo,
+                self.sentinel_tray_check,
+            ):
+                w.blockSignals(True)
+            try:
+                self.sentinel_downloads_check.setChecked(bool(sentinel_config.downloads_enabled))
+                display_dir = sentinel_config.downloads_dir or str(sentinel_config.resolved_downloads_dir())
+                self.sentinel_dir_edit.setText(sanitize_ui_text(display_dir, max_len=240))
+                self.sentinel_imap_check.setChecked(bool(sentinel_config.imap_enabled))
+                idx = self.sentinel_interval_combo.findData(int(sentinel_config.imap_interval_minutes))
+                if idx >= 0:
+                    self.sentinel_interval_combo.setCurrentIndex(idx)
+                self.sentinel_tray_check.setChecked(bool(sentinel_config.tray_notifications))
+            finally:
+                for w in (
+                    self.sentinel_downloads_check,
+                    self.sentinel_imap_check,
+                    self.sentinel_interval_combo,
+                    self.sentinel_tray_check,
+                ):
+                    w.blockSignals(False)
+
+        if sentinel_status is not None:
+            self._sentinel_status = sentinel_status
+            self._refresh_sentinel_status()
+
+        if lm_endpoint is not None:
+            self._lm_endpoint = str(lm_endpoint)
+            self.privacy_lm_edit.setText(sanitize_ui_text(self._lm_endpoint, max_len=160))
+
+        if db_path_text is not None:
+            self._db_path_text = str(db_path_text)
+            self.db_path_edit.setText(sanitize_ui_text(self._db_path_text, max_len=240))
+
+    def _refresh_sentinel_status(self) -> None:
+        key_map = {
+            "watching": "sentinel.status_watching",
+            "paused_demo": "sentinel.status_paused_demo",
+            "off": "sentinel.status_off",
+        }
+        key = key_map.get(self._sentinel_status, "sentinel.status_off")
+        self.sentinel_status_label.setText(self._i18n.tr(key))
+
+    def _refresh_demo_controls(self) -> None:
+        i18n = self._i18n
+        if self._demo_active:
+            self.demo_status_label.setText(i18n.tr("settings.demo_status_active"))
+            self.demo_toggle_button.setText(escape_qt_mnemonic(i18n.tr("demo.button_exit")))
+            self.demo_toggle_button.setProperty("variant", "danger")
+            self.guide_demo_button.setText(escape_qt_mnemonic(i18n.tr("demo.button_exit")))
+            self.guide_demo_button.setProperty("variant", "danger")
+        else:
+            self.demo_status_label.setText(i18n.tr("settings.demo_status_inactive"))
+            self.demo_toggle_button.setText(escape_qt_mnemonic(i18n.tr("settings.demo_button_enter")))
+            self.demo_toggle_button.setProperty("variant", "primary")
+            self.guide_demo_button.setText(escape_qt_mnemonic(i18n.tr("guide.btn_try_demo")))
+            self.guide_demo_button.setProperty("variant", "primary")
+        for btn in (self.demo_toggle_button, self.guide_demo_button):
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def retranslate_ui(self, i18n: I18nManager) -> None:
+        """Retranslate all 5 categories, guide cards, and controls while preserving live state."""
+        self._i18n = i18n
+        self.setWindowTitle(i18n.tr("settings.title"))
+        self.title_label.setText(i18n.tr("settings.title"))
+        self.subtitle_label.setText(i18n.tr("settings.subtitle"))
+        self.close_button.setText(escape_qt_mnemonic(i18n.tr("common.close")))
+
+        cat_keys = (
+            "settings.cat_general",
+            "settings.cat_sentinel",
+            "settings.cat_privacy",
+            "settings.cat_demo",
+            "settings.cat_guide",
+        )
+        for idx, k in enumerate(cat_keys):
+            item = self.category_list.item(idx)
+            if item is not None:
+                item.setText(i18n.tr(k))
+
+        # Cat 0: General & Appearance
+        self.appearance_section_label.setText(i18n.tr("settings.appearance_section"))
+        self.language_row_label.setText(i18n.tr("settings.lang_label"))
+        self.theme_row_label.setText(i18n.tr("settings.theme_label"))
+
+        self.language_combo.blockSignals(True)
+        try:
+            tr_idx = self.language_combo.findData("tr")
+            en_idx = self.language_combo.findData("en")
+            if tr_idx >= 0:
+                self.language_combo.setItemText(tr_idx, i18n.tr("settings.lang_tr"))
+            if en_idx >= 0:
+                self.language_combo.setItemText(en_idx, i18n.tr("settings.lang_en"))
+            cur_idx = self.language_combo.findData(i18n.language)
+            if cur_idx >= 0:
+                self.language_combo.setCurrentIndex(cur_idx)
+        finally:
+            self.language_combo.blockSignals(False)
+
+        self.theme_combo.blockSignals(True)
+        try:
+            l_idx = self.theme_combo.findData(ThemeMode.LIGHT.value)
+            d_idx = self.theme_combo.findData(ThemeMode.DARK.value)
+            if l_idx >= 0:
+                self.theme_combo.setItemText(l_idx, i18n.tr("topbar.theme_light"))
+            if d_idx >= 0:
+                self.theme_combo.setItemText(d_idx, i18n.tr("topbar.theme_dark"))
+        finally:
+            self.theme_combo.blockSignals(False)
+
+        # Cat 1: Active Sentinel
+        self.sentinel_section_label.setText(i18n.tr("sentinel.section_title"))
+        self.sentinel_subtitle_label.setText(i18n.tr("sentinel.subtitle"))
+        self.sentinel_downloads_check.setText(escape_qt_mnemonic(i18n.tr("sentinel.downloads_check")))
+        self.sentinel_dir_label.setText(i18n.tr("sentinel.dir_label"))
+        self.sentinel_browse_button.setText(escape_qt_mnemonic(i18n.tr("sentinel.browse_button")))
+        self.sentinel_imap_check.setText(escape_qt_mnemonic(i18n.tr("sentinel.imap_check")))
+        self.sentinel_interval_label.setText(i18n.tr("sentinel.imap_interval_label"))
+        self.sentinel_imap_note_label.setText(i18n.tr("sentinel.imap_note"))
+        self.sentinel_tray_check.setText(escape_qt_mnemonic(i18n.tr("sentinel.tray_check")))
+
+        self.sentinel_interval_combo.blockSignals(True)
+        try:
+            for mins in ALLOWED_IMAP_INTERVAL_MINUTES:
+                idx = self.sentinel_interval_combo.findData(mins)
+                if idx >= 0:
+                    self.sentinel_interval_combo.setItemText(idx, i18n.tr(f"sentinel.imap_interval_{mins}"))
+        finally:
+            self.sentinel_interval_combo.blockSignals(False)
+
+        # Cat 2: Local AI & Privacy
+        self.privacy_section_label.setText(i18n.tr("settings.privacy_section"))
+        self.privacy_lm_label.setText(i18n.tr("settings.privacy_lm_label"))
+        for idx, b in enumerate(self.privacy_bullets, start=1):
+            b.setText(i18n.tr(f"settings.privacy_bullet_{idx}"))
+
+        # Cat 3: Demo & Data
+        self.demo_section_label.setText(i18n.tr("settings.demo_section"))
+        self.demo_desc_label.setText(i18n.tr("settings.demo_desc"))
+        self.db_path_label.setText(i18n.tr("settings.db_path_label"))
+
+        # Cat 4: How to Use & About
+        self.guide_title_label.setText(i18n.tr("guide.title"))
+        self.guide_subtitle_label.setText(i18n.tr("guide.subtitle"))
+        for _card, t_lbl, b_lbl, mod_key in self._guide_cards:
+            t_lbl.setText(i18n.tr(f"guide.card_{mod_key}_title"))
+            b_lbl.setText(i18n.tr(f"guide.card_{mod_key}_body"))
+        self.guide_about_label.setText(i18n.tr("guide.about_note"))
+
+        self._refresh_demo_controls()
+        self._refresh_sentinel_status()
+
+    def apply_theme(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+        self.appearance_card.apply_theme(tokens)
+        self.sentinel_card.apply_theme(tokens)
+        self.privacy_card.apply_theme(tokens)
+        self.demo_card.apply_theme(tokens)
+        self.data_card.apply_theme(tokens)
+        for card, _t, _b, _k in self._guide_cards:
+            card.apply_theme(tokens)
+        self.category_list.setStyleSheet(
+            f"QListWidget {{ background-color: {tokens.card_bg}; border: 1px solid {tokens.border_hairline}; "
+            f"border-radius: 12px; padding: 6px; outline: none; }}"
+            f"QListWidget::item {{ padding: 9px 10px; border-radius: 8px; color: {tokens.text_primary}; }}"
+            f"QListWidget::item:selected {{ background-color: {tokens.accent_soft_bg}; color: {tokens.accent_soft_fg}; font-weight: 600; }}"
+        )
+        self.sync_state(theme_mode=tokens.mode)
+
+
+__all__ = ["SettingsDialog"]

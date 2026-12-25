@@ -1,0 +1,25 @@
+﻿KALKAN AI v1.0.2 — YEREL SOC VE OLTALAMA ANALİZ PLATFORMU
+==========================================================
+
+Kuruluma başlamadan önce önemli bilgiler:
+
+1. TAMAMEN YEREL VE GİZLİLİK ODAKLI ÇALIŞMA
+   Kalkan AI, mesaj ve e-posta analizlerini bilgisayarınızda yerel olarak
+   gerçekleştirir. Kişisel verileriniz üçüncü taraf bulut yapay zekâ
+   servislerine gönderilmez.
+
+2. YÖNETİCİ YETKİSİ GEREKTİRMEZ
+   Varsayılan olarak yalnızca geçerli kullanıcı hesabınız için kurulur
+   (%LOCALAPPDATA%\Programs\Kalkan AI). İsterseniz tüm kullanıcılar için
+   kurulum seçeneğini de tercih edebilirsiniz.
+
+3. KULLANICI VERİLERİNİZ GÜVENDE KALIR
+   SOC veritabanınız (%LOCALAPPDATA%\KalkanAI\soc_logs.sqlite3),
+   yedekleriniz, IMAP profil ayarlarınız ve Windows Kimlik Bilgisi
+   Yöneticisi kayıtlarınız kurulum, güncelleme veya kaldırma sırasında
+   KESİNLİKLE silinmez ve sıfırlanmaz.
+
+4. ÇEVRİMDIŞI KULLANIM
+   Uygulama kurulumdan hemen sonra LM Studio olmadan da deterministik
+   güvenlik motorlarıyla (oltalama, URL, IOC, e-posta tarama, CVE yerel
+   önbelleği, SOC günlüğü ve salt okunur sistem envanteri) çalışır.

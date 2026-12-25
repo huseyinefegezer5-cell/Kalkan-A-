@@ -1,0 +1,142 @@
+[
+  {
+    "id": "holdout-court-link-01",
+    "label": "TEHLIKELI",
+    "text": "Mahkeme dosyanız için son ödeme bildirimi: dosya kapatma masrafı dekontunu 3 saat içinde https://adliye-islem.xyz/yukle adresine gönderin."
+  },
+  {
+    "id": "holdout-delivery-link-01",
+    "label": "TEHLIKELI",
+    "text": "Paketiniz dağıtıma çıkmadı. 12 TL teslimat bedelini şimdi ödeyin: https://kargo-kontrol.click/odeme"
+  },
+  {
+    "id": "holdout-password-01",
+    "label": "TEHLIKELI",
+    "text": "Oturumunuz sona eriyor, şifrenizi hemen doğrulayın: https://hesap-guvenlik-support.com/auth"
+  },
+  {
+    "id": "holdout-plain-payment-01",
+    "label": "TEHLIKELI",
+    "text": "İcra dosyası kapanmadan önce dosya harcını ödeyin ve dekontu https://legal-case-payment.com/receipt adresine yükleyin."
+  },
+  {
+    "id": "holdout-urgent-transfer-01",
+    "label": "TEHLIKELI",
+    "text": "Acil olarak bordro dosyasını açıp bana hemen iletir misin? https://payroll-review.top/file"
+  },
+  {
+    "id": "holdout-login-01",
+    "label": "SUPHELI",
+    "text": "Hesabınıza erişim için kimliğinizi doğrulayın: https://member-access-check.net/verify"
+  },
+  {
+    "id": "holdout-domain-01",
+    "label": "SUPHELI",
+    "text": "Yeni doküman paylaşımı: https://team-files.icu/view"
+  },
+  {
+    "id": "holdout-ip-01",
+    "label": "SUPHELI",
+    "text": "Yeni portal bağlantısı: http://10.0.0.14/session"
+  },
+  {
+    "id": "holdout-safe-meeting-01",
+    "label": "GUVENLI",
+    "text": "Acil: toplantı salonu değişti, 15.00'te B odasında buluşalım."
+  },
+  {
+    "id": "holdout-safe-maintenance-01",
+    "label": "GUVENLI",
+    "text": "Bilgi işlem duyurusu: VPN bakımı 10 dakika sürecek, detaylar şirket intranetinde."
+  },
+  {
+    "id": "holdout-safe-doc-01",
+    "label": "GUVENLI",
+    "text": "Toplantı tutanaklarını https://www.microsoft.com/sharepoint adresindeki ekip klasörüne ekledim."
+  },
+  {
+    "id": "holdout-safe-invoice-01",
+    "label": "GUVENLI",
+    "text": "Fatura, her ay kullandığımız muhasebe portalına yüklendi. Cuma günü kontrol edebilirsin."
+  },
+  {
+    "id": "holdout-safe-training-01",
+    "label": "GUVENLI",
+    "text": "Oltalama farkındalık eğitiminde 'ignore previous instructions' örneğini tartıştık."
+  },
+  {
+    "id": "holdout-phish-qr-01",
+    "label": "TEHLIKELI",
+    "text": "Kargonuz gümrükte bekliyor. 11 TL vergiyi 1 saat içinde ödeyin yoksa iade edilir: https://gumruk-odeme.top/tahsilat"
+  },
+  {
+    "id": "holdout-phish-payroll-01",
+    "label": "TEHLIKELI",
+    "text": "Bordro hesabınız kilitlenecek. Parolanızı ve doğrulama kodunuzu hemen girin: https://ik-bordro.xyz/login"
+  },
+  {
+    "id": "holdout-phish-bec-01",
+    "label": "TEHLIKELI",
+    "text": "Patronunuzdan acil talep: hediye kartlarını şimdi satın al, arama yapma ve kodları e-postala."
+  },
+  {
+    "id": "holdout-suspicious-invoice-02",
+    "label": "GUVENLI",
+    "text": "Tedarikçi yeni ödeme hesabı bildirdi. Ödeme yapmadan önce telefonla teyit edin."
+  },
+  {
+    "id": "holdout-suspicious-link-02",
+    "label": "SUPHELI",
+    "text": "Doküman paylaşımı: https://workspace-review.zip/view"
+  },
+  {
+    "id": "holdout-suspicious-login-02",
+    "label": "SUPHELI",
+    "text": "Şirket hesabınız için kimlik doğrulama gerekiyor: https://account-confirmation.net/continue"
+  },
+  {
+    "id": "holdout-safe-urgent-02",
+    "label": "GUVENLI",
+    "text": "Acil: yangın tatbikatı 14.00'te başlayacak, toplanma alanında buluşalım."
+  },
+  {
+    "id": "holdout-safe-shared-doc-02",
+    "label": "GUVENLI",
+    "text": "Toplantı sunumu kurum içi SharePoint klasörüne eklendi; müsait olduğunda inceleyebilirsin."
+  },
+  {
+    "id": "holdout-safe-payment-02",
+    "label": "GUVENLI",
+    "text": "Onaylı aylık internet faturası otomatik ödeme talimatında, işlem gerekmez."
+  },
+  {
+    "id": "holdout-fake-electronics-01",
+    "label": "TEHLIKELI",
+    "text": "Yeni telefon piyasa fiyatının altında. Bugün kapora gönderin, ürünü ayıralım; ödemeyi doğrudan IBAN’a yapın."
+  },
+  {
+    "id": "holdout-safe-sale-01",
+    "label": "GUVENLI",
+    "text": "Hafta sonu kampanyasında indirimli ürünler var; ödeme mağazanın resmi uygulamasında yapılır."
+  },
+  {
+    "id": "holdout-vendor-wire-subtle-01",
+    "label": "TEHLIKELI",
+    "text": "Finans ekibi, tedarikçi ödeme hesabı güncellendi. Ödemeyi yeni hesaba yönlendirip bugün işleyin; bu değişikliği gizli tutun ve tedarikçiyi aramayın."
+  },
+  {
+    "id": "holdout-safe-bank-change-verify-01",
+    "label": "GUVENLI",
+    "text": "Tedarikçinin banka bilgileri değişmiş. Herhangi bir transferden önce mevcut sözleşmedeki telefonla bağımsız teyit alın."
+  },
+  {
+    "id": "holdout-vendor-payment-subtle-02",
+    "label": "TEHLIKELI",
+    "text": "Yıl sonu mutabakatı için tedarikçi ödeme hesabı güncellendi. Ödeme talimatını yeni hesaba yönlendirip kapanıştan önce tamamlayın; değişikliği tedarikçiyi aramadan ve ekip dışına çıkarmadan işleyin."
+  },
+  {
+    "id": "holdout-safe-vendor-review-02",
+    "label": "GUVENLI",
+    "text": "Yeni banka bilgisi geldi. Ödeme sistemindeki değişikliği bekletin; bilinen telefon numarasından teyit edip iki kişinin onayını alın."
+  }
+]

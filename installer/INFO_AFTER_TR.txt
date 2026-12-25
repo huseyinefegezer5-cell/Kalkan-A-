@@ -1,0 +1,26 @@
+﻿KURULUM TAMAMLANDI — HIZLI BAŞLANGIÇ VE LM STUDIO BİLGİSİ
+==========================================================
+
+Kalkan AI bilgisayarınıza başarıyla kuruldu. Masaüstü veya Başlat
+menüsündeki Kalkan AI simgesine çift tıklayarak uygulamayı
+başlatabilirsiniz.
+
+İSTEĞE BAĞLI YEREL YAPAY ZEKÂ (LM STUDIO) BAĞLANTISI
+----------------------------------------------------
+Kalkan AI, yapay zekâ destekli SOC Asistanı ve derin açıklama özellikleri
+için yerel LM Studio sunucusunu kullanır (kurulum paketine dahil değildir):
+
+  - Varsayılan yerel adres : http://127.0.0.1:1234/v1
+  - Önerilen yerel model   : qwen/qwen3.5-9b
+
+LM Studio kurulu veya açık değilse:
+  - Endişelenmeyin. Deterministik tehdit analizi, URL/IOC çıkarımı,
+    e-posta tarama, yerel CVE önbelleği, SOC günlüğü ve salt okunur
+    sistem envanteri kesintisiz çalışmaya devam eder.
+  - LM Studio'yu sonradan açıp yerel sunucuyu başlattığınızda Kalkan AI
+    üst durum çubuğunda bağlantıyı otomatik olarak algılar.
+
+VERİ KONUMU VE KALDIRMA BİLGİSİ
+-------------------------------
+  - Yerel SOC veritabanı : %LOCALAPPDATA%\KalkanAI\soc_logs.sqlite3
+  - Uygulama kaldırıldığında bu klasör ve kayıtlarınız korunur.

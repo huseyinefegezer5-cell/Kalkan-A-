@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "rule_id": "KALKAN_PS_ENCODED",
+      "name": "Encoded / Obfuscated PowerShell",
+      "severity": "high",
+      "category": "script_execution",
+      "tags": ["powershell", "obfuscation", "lolbin"],
+      "mitre_id": "T1059.001",
+      "description_tr": "Kodlanmış veya gizlenmiş PowerShell yürütme kalıpları tespit edildi (-enc, FromBase64String, IEX, DownloadString).",
+      "description_en": "Encoded or obfuscated PowerShell execution patterns detected (-enc, FromBase64String, IEX, DownloadString).",
+      "byte_patterns": [
+        "FromBase64String",
+        "Invoke-Expression",
+        "DownloadString",
+        "DownloadFile",
+        "-EncodedCommand"
+      ],
+      "regex_patterns": [
+        "(?i)(?:^|[\\s\"'])-(?:enc|encodedcommand|ec)(?:\\s|$)",
+        "(?i)\\bIEX\\s*\\("
+      ]
+    },
+    {
+      "rule_id": "KALKAN_OFFICE_MACRO_AUTOEXEC",
+      "name": "Office Macro Auto-Execution",
+      "severity": "high",
+      "category": "macro_execution",
+      "tags": ["office", "macro", "vba"],
+      "mitre_id": "T1204.002",
+      "description_tr": "Belge açıldığında otomatik çalışan Office VBA makro tetikleyicileri tespit edildi.",
+      "description_en": "Office VBA macro auto-execution triggers detected (AutoOpen, Document_Open, Workbook_Open).",
+      "byte_patterns": [
+        "AutoOpen",
+        "Document_Open",
+        "Workbook_Open",
+        "Auto_Open",
+        "AutoExec"
+      ],
+      "regex_patterns": []
+    },
+    {
+      "rule_id": "KALKAN_SUSPICIOUS_SCRIPT_HTA",
+      "name": "Suspicious Script / HTA Execution",
+      "severity": "high",
+      "category": "script_execution",
+      "tags": ["script", "hta", "wscript"],
+      "mitre_id": "T1059.005",
+      "description_tr": "Şüpheli Windows Script Host / HTA kabuk çalıştırma çağrıları tespit edildi (WScript.Shell, ActiveXObject, mshta).",
+      "description_en": "Suspicious Windows Script Host / HTA shell execution calls detected (WScript.Shell, ActiveXObject, mshta).",
+      "byte_patterns": [
+        "WScript.Shell",
+        "ActiveXObject",
+        "CreateObject(\"WScript.Shell\")",
+        "CreateObject('WScript.Shell')",
+        "Scripting.FileSystemObject"
+      ],
+      "regex_patterns": [
+        "(?i)\\bmshta(?:\\.exe)?\\b"
+      ]
+    },
+    {
+      "rule_id": "KALKAN_PE_INJECTION_APIS",
+      "name": "Suspicious PE Process Injection APIs",
+      "severity": "critical",
+      "category": "process_injection",
+      "tags": ["pe", "injection", "winapi"],
+      "mitre_id": "T1055",
+      "description_tr": "Süreç belleğine enjeksiyon için sık kullanılan kritik Windows API dizgileri tespit edildi.",
+      "description_en": "Critical Windows process memory injection API strings detected (VirtualAlloc, WriteProcessMemory, CreateRemoteThread).",
+      "byte_patterns": [
+        "VirtualAlloc",
+        "VirtualAllocEx",
+        "WriteProcessMemory",
+        "CreateRemoteThread",
+        "NtUnmapViewOfSection"
+      ],
+      "regex_patterns": []
+    },
+    {
+      "rule_id": "KALKAN_PDF_ACTIVE_ACTIONS",
+      "name": "Suspicious PDF Active Content / Launch",
+      "severity": "medium",
+      "category": "document_active_content",
+      "tags": ["pdf", "javascript", "launch"],
+      "mitre_id": "T1204.002",
+      "description_tr": "PDF içinde gömülü JavaScript, otomatik açılış aksiyonu (/OpenAction) veya harici başlatma (/Launch) bulundu.",
+      "description_en": "Embedded JavaScript, /OpenAction, /Launch, or /EmbeddedFile directives found inside PDF.",
+      "byte_patterns": [
+        "/JavaScript",
+        "/OpenAction",
+        "/Launch",
+        "/EmbeddedFile"
+      ],
+      "regex_patterns": []
+    }
+  ]
+}

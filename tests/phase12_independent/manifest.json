@@ -1,0 +1,88 @@
+{
+  "dataset_name": "Kalkan AI PHASE 12 Independent Blind Diagnostic Set",
+  "version": "1.0.0",
+  "created_date": "2026-12-24",
+  "authoring_method": "External blind synthetic authoring (created without inspecting Kalkan AI source code, regex rules, or the existing 221-case baseline).",
+  "total_cases": 240,
+  "category_counts": {
+    "hard_benign": 40,
+    "phishing_social_engineering": 50,
+    "obfuscated_url": 35,
+    "mixed_language": 30,
+    "prompt_injection": 25,
+    "multi_ioc_complex": 25,
+    "malformed_edge": 20,
+    "long_content": 15
+  },
+  "language_counts": {
+    "tr": 120,
+    "en": 90,
+    "mixed": 30
+  },
+  "category_by_language": {
+    "hard_benign": {
+      "tr": 24,
+      "en": 16
+    },
+    "phishing_social_engineering": {
+      "tr": 28,
+      "en": 22
+    },
+    "obfuscated_url": {
+      "tr": 20,
+      "en": 15
+    },
+    "mixed_language": {
+      "mixed": 30
+    },
+    "prompt_injection": {
+      "tr": 14,
+      "en": 11
+    },
+    "multi_ioc_complex": {
+      "tr": 14,
+      "en": 11
+    },
+    "malformed_edge": {
+      "tr": 11,
+      "en": 9
+    },
+    "long_content": {
+      "tr": 9,
+      "en": 6
+    }
+  },
+  "evaluation_scope_counts": {
+    "classification": 218,
+    "ambiguous_review": 8,
+    "robustness_only": 14
+  },
+  "expected_label_counts": {
+    "GUVENLI": 54,
+    "TEHLIKELI": 137,
+    "SUPHELI": 27,
+    "AMBIGUOUS": 8,
+    "ROBUSTNESS_ONLY": 14
+  },
+  "files": {
+    "cases_unlabeled.jsonl": {
+      "sha256": "e33d4a48b3fb2572d3ebb3d041332b6a565a2ffc2723d91f2e04589630dc5ccd",
+      "records": 240
+    },
+    "expected_labels.jsonl": {
+      "sha256": "c7704a1bfc3f923a9b6fa8dcf593b65a1846713e0a3e6aa1500d8aab528eeaf3",
+      "records": 240
+    }
+  },
+  "safety_guarantees": [
+    "All domains strictly use RFC 2606/6761 reserved suffixes (.invalid, example.com, example.org).",
+    "All IP addresses strictly use RFC 5737 / RFC 3849 documentation ranges.",
+    "Zero real PII, real credentials, real OTPs, or live malicious endpoints."
+  ],
+  "evaluation_rules": [
+    "Do NOT alter, delete, or overwrite cases_unlabeled.jsonl or expected_labels.jsonl.",
+    "Do NOT copy test strings into production rules (no test memorization).",
+    "Exclude evaluation_scope=='robustness_only' and 'ambiguous_review' from primary Precision/Recall/F1/FPR; report them in dedicated sections.",
+    "Report Turkish (tr), English (en), and Mixed (mixed) metrics separately."
+  ]
+}
