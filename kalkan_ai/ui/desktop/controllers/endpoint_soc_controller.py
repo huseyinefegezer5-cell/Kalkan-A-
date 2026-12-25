@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal
@@ -15,6 +16,7 @@ from kalkan_ai.endpoint.event_log_summarizer import (
     summarize_event_log_with_llm,
 )
 from kalkan_ai.endpoint.network_process_hunter import NetworkHuntReport, NetworkProcessHunter
+from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine
 from kalkan_ai.ui.desktop.helpers import sanitize_ui_text
 
 
@@ -56,6 +58,29 @@ class EndpointSocController(QObject):
         self._hunt_generation = 0
         self._event_log_generation = 0
         self._event_log_llm_generation = 0
+        self._demo_mode: bool = False
+        self._demo_rule_engine: CustomRuleEngine | None = None
+        self._live_rule_engine: CustomRuleEngine | None = None
+
+    def set_demo_mode(self, active: bool) -> None:
+        """Switch Sigma-Lite rule engine between isolated in-memory Demo Mode and live profile."""
+        self._demo_mode = bool(active)
+        if self._demo_mode:
+            self._demo_rule_engine = CustomRuleEngine(rules_path=None, demo_mode=True, load_existing=False)
+        else:
+            self._demo_rule_engine = None
+
+    def get_rule_engine(self) -> CustomRuleEngine:
+        """Return active Sigma-Lite CustomRuleEngine (strictly in-memory in Demo Mode, data_dir JSON in live mode)."""
+        if self._demo_mode:
+            if self._demo_rule_engine is None:
+                self._demo_rule_engine = CustomRuleEngine(rules_path=None, demo_mode=True, load_existing=False)
+            return self._demo_rule_engine
+        db_path = getattr(self._window, "db_path", None)
+        rules_path = (Path(db_path).parent / "custom_rules.json") if db_path else None
+        if self._live_rule_engine is None or self._live_rule_engine.rules_path != rules_path:
+            self._live_rule_engine = CustomRuleEngine(rules_path=rules_path, demo_mode=False)
+        return self._live_rule_engine
 
     def rebind_services(
         self,
@@ -91,6 +116,7 @@ class EndpointSocController(QObject):
         ioc_repo = self._ioc_repo
         threat_intel_repo = self._threat_intel_repo
         hunter_factory = self._hunter_factory
+        rule_engine = self.get_rule_engine()
 
         def worker_task() -> NetworkHuntReport:
             if hunter_factory is not None:
@@ -99,6 +125,7 @@ class EndpointSocController(QObject):
                 hunter = NetworkProcessHunter(
                     ioc_repo=ioc_repo,
                     threat_intel_repo=threat_intel_repo,
+                    rule_engine=rule_engine,
                 )
             return hunter.hunt()
 
@@ -152,9 +179,10 @@ class EndpointSocController(QObject):
             busy_reg.set_busy("event_log_24h", True, busy_msg)
 
         factory = self._event_log_summarizer_factory
+        rule_engine = self.get_rule_engine()
 
         def worker_task() -> EventLogSummaryReport:
-            summarizer = factory() if factory is not None else WindowsEventLogSummarizer()
+            summarizer = factory() if factory is not None else WindowsEventLogSummarizer(rule_engine=rule_engine)
             return summarizer.collect_and_summarize()
 
         def done(report: EventLogSummaryReport) -> None:

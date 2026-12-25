@@ -37,6 +37,7 @@ from kalkan_ai.engines.local_rule_engine import (
     LocalRuleEngine,
     RuleMatch,
 )
+from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine
 
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB hard ceiling
 CHUNK_SIZE_BYTES = 64 * 1024  # 64 KB chunked streaming
@@ -426,12 +427,14 @@ class FileStaticAnalyzer:
         self,
         *,
         rule_engine: LocalRuleEngine | None = None,
+        custom_rule_engine: CustomRuleEngine | None = None,
         ioc_engine: IocEngine | None = None,
         ioc_repo: IocRepository | None = None,
         threat_intel_repo: ThreatIntelRepository | None = None,
         max_file_size_bytes: int = MAX_FILE_SIZE_BYTES,
     ):
         self.rule_engine = rule_engine or LocalRuleEngine()
+        self.custom_rule_engine = custom_rule_engine
         self.ioc_engine = ioc_engine or IocEngine()
         self.ioc_repo = ioc_repo
         self.threat_intel_repo = threat_intel_repo
@@ -622,9 +625,26 @@ class FileStaticAnalyzer:
         naturally_compressed = (magic_type in _NATURALLY_COMPRESSED_MAGICS) or (file_ext in _NATURALLY_COMPRESSED_EXTS)
         high_entropy = entropy > HIGH_ENTROPY_THRESHOLD
 
-        # 4. Local static rule scan (bounded 2 MB)
+        # 4. Local static rule scan (bounded 2 MB) + optional Sigma-Lite `file` rules
         rule_scan = self.rule_engine.scan_bytes(sample_bytes)
         rule_matches = list(rule_scan.matches)
+        if self.custom_rule_engine is not None:
+            sample_preview = sample_bytes[:65_536].decode("utf-8", errors="ignore")
+            sigma_hits = self.custom_rule_engine.evaluate(f"{file_name}\n{sample_preview}", target="file")
+            for h in sigma_hits:
+                rule_matches.append(
+                    RuleMatch(
+                        rule_id=h.rule_id,
+                        name=h.title,
+                        severity=h.severity.lower(),
+                        category="sigma_lite",
+                        tags=("sigma-lite",),
+                        mitre_id=h.mitre_technique,
+                        description_tr=h.title,
+                        description_en=h.title,
+                        matched_patterns=h.matched_patterns,
+                    )
+                )
 
         # 5. Optional .eml static analysis (reusing message_ingestion & attachment_analyzer)
         eml_details: EmlStaticSummary | None = None

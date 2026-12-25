@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, risk_level_label_tr
+from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, risk_level_label_tr, sanitize_ui_text
 from kalkan_ai.ui.desktop.theme.icons import IconRegistry
 from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeTokens, risk_style_for
 from kalkan_ai.ui.desktop.widgets.glass_surface import GlassCard, SafeTextView
@@ -38,6 +38,8 @@ class AssistantPage(QWidget):
         self._tokens = LIGHT_TOKENS
         self._i18n = None
         self._last_answer: dict[str, Any] | None = None
+        self._stream_buffer: str = ""
+        self._streaming_active: bool = False
         self._quick_buttons: list[QPushButton] = []
 
         root = QVBoxLayout(self)
@@ -50,7 +52,7 @@ class AssistantPage(QWidget):
 
         self.subtitle_label = QLabel(
             "Yalnızca yerel SQLite kayıtlarınız (olaylar, analizler, IOC'ler, önbellekteki CVE'ler) üzerinden "
-            "salt okunur Türkçe soru-cevap. LM Studio kapalıysa deterministik yerel özet sunulur."
+            "salt okunur Türkçe soru-cevap. Yerel AI kapalıysa deterministik yerel özet sunulur."
         )
         self.subtitle_label.setProperty("role", "subtitle")
         self.subtitle_label.setWordWrap(True)
@@ -147,7 +149,41 @@ class AssistantPage(QWidget):
         else:
             self.progress_bar.hide()
 
+    def start_streaming(self) -> None:
+        """Reset live stream buffer and prepare AssistantPage for incremental tokens."""
+        self._stream_buffer = ""
+        self._streaming_active = True
+        self._last_answer = None
+        badge_txt = self._i18n.tr("assistant.streaming_badge") if self._i18n is not None else "YAZILIYOR…"
+        meta_txt = (
+            self._i18n.tr("assistant.streaming_meta")
+            if self._i18n is not None
+            else "Yerel LLM canlı akış yanıtı üretiliyor…"
+        )
+        self.risk_badge.setText(badge_txt)
+        self.meta_label.setText(meta_txt)
+        self.guard_banner.hide()
+        self.answer_browser.clear()
+
+    def append_stream_token(self, token: str) -> None:
+        """Append a live streaming token and render sanitized plain text incrementally."""
+        if not token:
+            return
+        if not self._streaming_active:
+            self.start_streaming()
+        self._stream_buffer += str(token)
+        self.set_streaming_preview(self._stream_buffer)
+
+    def set_streaming_preview(self, text: str) -> None:
+        """Render incremental streaming preview strictly through `sanitize_ui_text()`."""
+        self._streaming_active = True
+        self._stream_buffer = str(text or "")
+        safe_txt = sanitize_ui_text(self._stream_buffer, max_len=2400)
+        self.answer_browser.setPlainText(safe_txt)
+
     def show_answer(self, answer_dict: dict[str, Any]) -> None:
+        self._streaming_active = False
+        self._stream_buffer = ""
         self._last_answer = dict(answer_dict)
         self._render_answer()
 
@@ -253,7 +289,11 @@ class AssistantPage(QWidget):
         self.question_input.setPlaceholderText(i18n.tr("assistant.input_placeholder"))
         self.ask_button.setText(escape_qt_mnemonic(i18n.tr("assistant.btn_ask")))
         self.answer_browser.setPlaceholderText(i18n.tr("assistant.answer_placeholder"))
-        if self._last_answer is None:
+        if self._streaming_active:
+            self.risk_badge.setText(i18n.tr("assistant.streaming_badge"))
+            self.meta_label.setText(i18n.tr("assistant.streaming_meta"))
+            self.set_streaming_preview(self._stream_buffer)
+        elif self._last_answer is None:
             self.risk_badge.setText(i18n.tr("assistant.badge_ready"))
             self.meta_label.setText(i18n.tr("assistant.meta_ready"))
         else:

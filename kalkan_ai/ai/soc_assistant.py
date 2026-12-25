@@ -897,6 +897,7 @@ class SocAssistant:
         *,
         allow_offline_summary: bool = True,
         bypass_cache: bool = False,
+        on_token: Callable[[str], None] | None = None,
     ) -> SocAssistantAnswer:
         """Answer a Turkish SOC analyst question using strictly local DB tools and local LM Studio."""
         if not question or not question.strip():
@@ -942,11 +943,16 @@ class SocAssistant:
 
         prompt = build_soc_assistant_prompt(bounded_question, context, max_context_chars=MAX_CONTEXT_CHARS)
         try:
+            chat_kwargs: dict[str, Any] = {
+                "system_prompt": SOC_SYSTEM_PROMPT,
+                "max_repair_retries": 1,
+            }
+            if on_token is not None:
+                chat_kwargs["on_token"] = on_token
             raw_llm = self.llm_client.chat_json(
                 prompt,
                 SocAssistantResponse,
-                system_prompt=SOC_SYSTEM_PROMPT,
-                max_repair_retries=1,
+                **chat_kwargs,
             )
         except LLMConnectionError as exc:
             safe_reason = redact_credentials(str(exc))

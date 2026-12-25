@@ -233,15 +233,26 @@ class SidebarNav(QFrame):
             else t.status_offline
         )
         self.status_dot.setStyleSheet(f"background-color: {dot_color}; border-radius: 4px;")
+        backend = getattr(self._model_state, "backend_label", "") or "LM Studio"
+        host_port = (
+            (self._model_state.base_url or "127.0.0.1:1234")
+            .replace("http://", "")
+            .replace("https://", "")
+            .split("/")[0]
+        )
         if self._model_state.state == "online":
             headline = self._tr("nav.status_online_headline", "Sistem Hazır")
-            sub = self._tr("nav.status_online_sub", "Yerel LM Studio bağlı")
+            sub = self._tr("nav.status_online_sub_backend", "Yerel {backend} bağlı", backend=backend)
         elif self._model_state.state == "checking":
             headline = self._tr("nav.status_checking_headline", "Model Kontrol Ediliyor")
-            sub = self._tr("nav.status_checking_sub", "127.0.0.1:1234 deneniyor")
+            sub = self._tr("nav.status_checking_sub_backend", "{endpoint} deneniyor", endpoint=host_port)
         else:
             headline = self._tr("nav.status_offline_headline", "Yalnızca Ön Tarama")
-            sub = self._tr("nav.status_offline_sub", "LM Studio çevrimdışı · Yerel motor aktif")
+            sub = self._tr(
+                "nav.status_offline_sub_backend",
+                "{backend} çevrimdışı · Yerel motor aktif",
+                backend=backend,
+            )
         self.status_headline.setText(headline)
         if self._imap_auto_active:
             sub += self._tr("nav.imap_auto_suffix", " · IMAP Oto: Açık")

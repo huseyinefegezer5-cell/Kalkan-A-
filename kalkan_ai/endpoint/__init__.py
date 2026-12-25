@@ -34,6 +34,10 @@ from kalkan_ai.endpoint.network_process_hunter import (
     parse_ps_json_items,
     strip_ipv6_zone,
 )
+from kalkan_ai.endpoint.powershell_deobfuscator import (
+    PowerShellDeobfuscationResult,
+    deobfuscate_powershell,
+)
 from kalkan_ai.endpoint.security_health import (
     ENDPOINT_CVE_DATA_SOURCE,
     MISSING_DATA_DISCLAIMER_TR,
@@ -72,6 +76,8 @@ __all__ = [
     "NetworkConnectionRow",
     "NetworkHuntReport",
     "NetworkProcessHunter",
+    "PowerShellDeobfuscationResult",
+    "deobfuscate_powershell",
     "is_external_public_ip",
     "normalize_tcp_state",
     "parse_ps_json_items",

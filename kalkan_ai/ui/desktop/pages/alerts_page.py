@@ -11,7 +11,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from kalkan_ai.core.i18n import I18nManager
+from kalkan_ai.services.timeline_correlator import CorrelatedTimeline, TimelineCorrelator
 from kalkan_ai.engines.incident_graph import GraphData, IncidentGraphBuilder
 from kalkan_ai.engines.mitre_mapper import MitrePlaybookMapper
 from kalkan_ai.reporting.incident_report_exporter import IncidentReportData, IncidentReportExporter
@@ -92,6 +95,7 @@ class AlertsPage(QWidget):
         self._last_ioc_links: list[dict[str, Any]] = []
         self._last_mitre_matches: list[Any] = []
         self._last_graph_data: GraphData | None = None
+        self._last_timeline: CorrelatedTimeline | None = None
         self._records: list[dict[str, Any]] = []
         self._active_filter = "ALL"
         self._selected_record_id: str = ""
@@ -101,8 +105,8 @@ class AlertsPage(QWidget):
         self._filter_buttons: dict[str, QPushButton] = {}
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 12, 28, 22)
-        root.setSpacing(12)
+        root.setContentsMargins(24, 8, 24, 14)
+        root.setSpacing(8)
 
         # Two-row responsive header prevents subtitle clipping by buttons at ~1000-1100px
         head_top = QHBoxLayout()
@@ -153,19 +157,20 @@ class AlertsPage(QWidget):
             filter_row.addWidget(btn)
         root.addLayout(filter_row)
 
-        # Responsive Master-Detail Splitter (~55% table / ~45% detail)
+        # Responsive Master-Detail Splitter (user-draggable vertical handle)
         self.splitter = QSplitter(Qt.Orientation.Vertical)
         self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(6)
 
         self.table_card = GlassCard(elevated=True)
-        self.table_card.setMinimumHeight(205)
+        self.table_card.setMinimumHeight(200)
         tc_l = QVBoxLayout(self.table_card)
         tc_l.setContentsMargins(14, 12, 14, 12)
         self.table = KalkanTableWidget(
             ["Zaman", "Önem", "Kaynak", "Özet", "Durum"],
             badge_columns=(1, 4),
         )
-        self.table.setMinimumHeight(175)
+        self.table.setMinimumHeight(170)
         self.table.setColumnWidth(0, 140)
         self.table.setColumnWidth(1, 105)
         self.table.setColumnWidth(2, 150)
@@ -177,8 +182,8 @@ class AlertsPage(QWidget):
 
         detail_wrap = QWidget()
         dw_l = QVBoxLayout(detail_wrap)
-        dw_l.setContentsMargins(0, 6, 0, 0)
-        dw_l.setSpacing(10)
+        dw_l.setContentsMargins(0, 4, 0, 0)
+        dw_l.setSpacing(6)
 
         self.detail_tabs = QTabWidget()
 
@@ -407,11 +412,75 @@ class AlertsPage(QWidget):
         self.mitre_panel.playbook_step_toggled.connect(self.playbook_step_toggled.emit)
         self.detail_tabs.addTab(self.mitre_panel, escape_qt_mnemonic("MITRE & Playbook"))
 
-        # Tab 6: PAKET 3I — Interactive Incident Relationship Graph (Read-Only)
+        # Tab 6: PAKET 3I (Relationship Graph) + PAKET 4D (Cross-Module Correlated Timeline) via full-height switcher
+        graph_timeline_tab = QWidget()
+        gt_l = QVBoxLayout(graph_timeline_tab)
+        gt_l.setContentsMargins(6, 4, 6, 4)
+        gt_l.setSpacing(4)
+
+        gt_bar = QHBoxLayout()
+        gt_bar.setSpacing(6)
+        self.graph_mode_btn = QPushButton(escape_qt_mnemonic("İlişki Grafiği"))
+        self.graph_mode_btn.setProperty("variant", "pill")
+        self.graph_mode_btn.setProperty("selected", "true")
+        self.graph_mode_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.graph_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.graph_mode_btn.clicked.connect(lambda: self.set_graph_timeline_mode(0))
+        gt_bar.addWidget(self.graph_mode_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.timeline_mode_btn = QPushButton(escape_qt_mnemonic("Zaman Çizelgesi"))
+        self.timeline_mode_btn.setProperty("variant", "pill")
+        self.timeline_mode_btn.setProperty("selected", "false")
+        self.timeline_mode_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.timeline_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.timeline_mode_btn.clicked.connect(lambda: self.set_graph_timeline_mode(1))
+        gt_bar.addWidget(self.timeline_mode_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        gt_bar.addSpacing(8)
+        self.timeline_title_label = QLabel("Zaman Çizelgesi")
+        self.timeline_title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.timeline_title_label.setProperty("role", "caption")
+        self.timeline_title_label.hide()
+        gt_bar.addWidget(self.timeline_title_label)
+        self.timeline_status_label = QLabel(
+            "Seçili olay için ortak gösterge üzerinden çapraz modül zaman çizelgesi kaydı bulunamadı."
+        )
+        self.timeline_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.timeline_status_label.setProperty("role", "caption")
+        self.timeline_status_label.setWordWrap(False)
+        self.timeline_status_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.timeline_status_label.hide()
+        gt_bar.addWidget(self.timeline_status_label, 0)
+        gt_bar.addStretch(1)
+        gt_l.addLayout(gt_bar)
+
+        self.graph_timeline_stack = QStackedWidget()
         self.graph_view = IncidentGraphView(tokens=self._tokens, parent=self)
-        self.detail_tabs.addTab(self.graph_view, escape_qt_mnemonic("İlişki Grafiği"))
+        self.graph_view.setMinimumHeight(130)
+        self.graph_timeline_stack.addWidget(self.graph_view)
+
+        timeline_panel = QWidget()
+        tl_l = QVBoxLayout(timeline_panel)
+        tl_l.setContentsMargins(2, 2, 2, 2)
+        tl_l.setSpacing(4)
+
+        self.timeline_table = KalkanTableWidget(
+            ["Zaman", "Kaynak Modül", "Önem", "Ortak Gösterge", "Özet"],
+            badge_columns=(2,),
+        )
+        self.timeline_table.setMinimumHeight(90)
+        self.timeline_table.setColumnWidth(0, 130)
+        self.timeline_table.setColumnWidth(1, 130)
+        self.timeline_table.setColumnWidth(2, 85)
+        self.timeline_table.setColumnWidth(3, 170)
+        tl_l.addWidget(self.timeline_table, 1)
+        self.graph_timeline_stack.addWidget(timeline_panel)
+        self.graph_timeline_stack.setCurrentIndex(0)
+        gt_l.addWidget(self.graph_timeline_stack, 1)
+        self.detail_tabs.addTab(graph_timeline_tab, escape_qt_mnemonic("İlişki Grafiği"))
+        self.detail_tabs.currentChanged.connect(self._on_detail_tab_changed)
 
         dw_l.addWidget(self.detail_tabs, 1)
+        detail_wrap.setMinimumHeight(270)
 
         # Contextual Action Bar for selected incident
         act_row = QHBoxLayout()
@@ -455,9 +524,9 @@ class AlertsPage(QWidget):
         dw_l.addLayout(export_row)
 
         self.splitter.addWidget(detail_wrap)
-        self.splitter.setStretchFactor(0, 55)
-        self.splitter.setStretchFactor(1, 45)
-        self.splitter.setSizes([385, 315])
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 3)
+        self.splitter.setSizes([200, 460])
         root.addWidget(self.splitter, 1)
 
         self.ack_all_btn.setEnabled(False)
@@ -468,11 +537,15 @@ class AlertsPage(QWidget):
 
     def _flush_search_render(self) -> None:
         self._search_debounce_timer.stop()
+        preserved_timeline = self._last_timeline
         self._render_table()
+        if self._last_timeline is None and preserved_timeline is not None:
+            self._last_timeline = preserved_timeline
 
     def stop_timers(self) -> None:
         """Stop pending debounce timers safely prior to close/deleteLater."""
         self._search_debounce_timer.stop()
+        self.graph_view._fit_timer.stop()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.stop_timers()
@@ -485,7 +558,10 @@ class AlertsPage(QWidget):
             btn.setProperty("selected", "true" if k == key else "false")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        preserved_timeline = self._last_timeline
         self._render_table()
+        if self._last_timeline is None and preserved_timeline is not None:
+            self._last_timeline = preserved_timeline
 
     def set_records(self, records: list[dict[str, Any]]) -> None:
         self._search_debounce_timer.stop()
@@ -500,7 +576,10 @@ class AlertsPage(QWidget):
             disp_lbl = self._tr(f"alerts.filter_{key}", label)
             self._filter_buttons[key].setText(escape_qt_mnemonic(f"{disp_lbl} ({cnt})" if cnt else disp_lbl))
         self.ack_all_btn.setEnabled(counts.get("NEW", 0) > 0)
+        preserved_timeline = self._last_timeline
         self._render_table()
+        if self._last_timeline is None and preserved_timeline is not None:
+            self._last_timeline = preserved_timeline
 
     def _render_table(self) -> None:
         query = self.search_input.text().strip()
@@ -797,6 +876,8 @@ class AlertsPage(QWidget):
         self.export_pdf_btn.setEnabled(False)
         self.detail_tabs.setTabText(2, escape_qt_mnemonic(self._tr("alerts.tab_audit", "Denetim Geçmişi")))
         self.detail_tabs.setTabText(3, escape_qt_mnemonic(self._tr("alerts.tab_workflow", "İş Akışı & Notlar")))
+        self._last_timeline = None
+        self._render_timeline()
 
     @staticmethod
     def _format_origin_cell(origin: str, initial_origin: str) -> str:
@@ -1051,6 +1132,111 @@ class AlertsPage(QWidget):
         self.detail_tabs.setTabText(1, escape_qt_mnemonic(f"{ev_lbl} ({ev_total})" if ev_total else ev_lbl))
         self.detail_tabs.setTabText(2, escape_qt_mnemonic(f"{au_lbl} ({len(audit_logs)})" if audit_logs else au_lbl))
         self.detail_tabs.setTabText(3, escape_qt_mnemonic(f"{wf_lbl} ({wf_total})" if wf_total else wf_lbl))
+
+        # PAKET 4D: Populate lightweight timeline automatically from loaded incident evidence
+        rec = next((r for r in self._records if str(r.get("id", "")) == str(incident_id)), None)
+        if rec is not None:
+            auto_tl = TimelineCorrelator.build_from_evidence(
+                rec,
+                ioc_links=ioc_links,
+                cve_links=cve_links,
+                audit_logs=audit_logs,
+            )
+            self.set_correlated_timeline(auto_tl)
+
+    def _on_detail_tab_changed(self, tab_index: int) -> None:
+        if tab_index == 5 and self.graph_timeline_stack.currentIndex() == 0:
+            self.graph_view.schedule_fit()
+
+    def set_graph_timeline_mode(self, index: int) -> None:
+        """Switch Tab 5 full-height view between Relationship Graph (0) and Cross-Module Timeline (1)."""
+        idx = 1 if int(index) == 1 else 0
+        self.graph_timeline_stack.setCurrentIndex(idx)
+        self.timeline_status_label.setVisible(idx == 1)
+        for btn_idx, btn in ((0, self.graph_mode_btn), (1, self.timeline_mode_btn)):
+            btn.setProperty("selected", "true" if btn_idx == idx else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        if idx == 0:
+            self.graph_view.schedule_fit()
+
+    def set_correlated_timeline(self, timeline: CorrelatedTimeline | None) -> None:
+        """Store and render a read-only CorrelatedTimeline safely through `sanitize_ui_text()`."""
+        self._last_timeline = timeline
+        self._render_timeline()
+
+    def _timeline_module_label(self, source_module: str) -> str:
+        key_map = {
+            "incident": ("timeline.mod_incident", "Uyarı Merkezi"),
+            "phishing": ("timeline.mod_phishing", "Mesaj Analizi"),
+            "email": ("timeline.mod_email", "E-posta Tarama"),
+            "ioc": ("timeline.mod_ioc", "IOC İstihbaratı"),
+            "cve": ("timeline.mod_cve", "CVE İstihbaratı"),
+            "endpoint": ("timeline.mod_endpoint", "Sistem & Güvenlik"),
+            "event_log": ("timeline.mod_event_log", "Olay Günlüğü"),
+            "audit": ("timeline.mod_audit", "Denetim"),
+        }
+        k, default = key_map.get(str(source_module or "").lower(), ("", str(source_module or "—")))
+        return self._tr(k, default) if k else sanitize_ui_text(default, max_len=32)
+
+    def _render_timeline(self) -> None:
+        tl = self._last_timeline
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        if tl is None or not tl.entries:
+            self.timeline_table.setRowCount(0)
+            self.timeline_status_label.setText(
+                self._tr(
+                    "timeline.empty_hint",
+                    "Seçili olay için ortak gösterge üzerinden çapraz modül zaman çizelgesi kaydı bulunamadı.",
+                )
+            )
+            self.timeline_title_label.setText(self._tr("timeline.tab_title", "Zaman Çizelgesi"))
+            self.timeline_mode_btn.setText(escape_qt_mnemonic(self._tr("timeline.tab_title", "Zaman Çizelgesi")))
+            return
+
+        count = len(tl.entries)
+        self.timeline_status_label.setText(
+            self._tr(
+                "timeline.status_count",
+                "Çapraz modül zaman çizelgesi: {count} olay ({indicators} ortak gösterge)",
+                count=count,
+                indicators=len(tl.query_indicators),
+            )
+        )
+        tl_title = self._tr("timeline.tab_title_count", "Zaman Çizelgesi ({count})", count=count)
+        self.timeline_title_label.setText(tl_title)
+        self.timeline_mode_btn.setText(escape_qt_mnemonic(tl_title))
+
+        was_sorting = self.timeline_table.isSortingEnabled()
+        self.timeline_table.blockSignals(True)
+        self.timeline_table.setUpdatesEnabled(False)
+        self.timeline_table.setSortingEnabled(False)
+        try:
+            self.timeline_table.setRowCount(count)
+            for idx, entry in enumerate(tl.entries):
+                ts_safe = sanitize_ui_text(format_timestamp_tr(entry.timestamp), max_len=40) or "—"
+                mod_safe = sanitize_ui_text(self._timeline_module_label(entry.source_module), max_len=40)
+                sev_lbl = risk_level_label_tr(entry.severity, lang=lang)
+                ind_raw = ", ".join(entry.matched_indicators[:4])
+                ind_safe = sanitize_ui_text(ind_raw, max_len=160) or "—"
+                sum_raw = f"{entry.title} · {entry.summary}" if entry.title else entry.summary
+                sum_safe = sanitize_ui_text(sum_raw, max_len=240) or "—"
+
+                self.timeline_table.setItem(idx, 0, QTableWidgetItem(ts_safe))
+                self.timeline_table.setItem(idx, 1, QTableWidgetItem(mod_safe))
+                self.timeline_table.setItem(idx, 2, QTableWidgetItem(sev_lbl))
+
+                ind_item = QTableWidgetItem(elide_text(ind_safe, 34))
+                ind_item.setToolTip(plain_tooltip_text(ind_safe))
+                self.timeline_table.setItem(idx, 3, ind_item)
+
+                sum_item = QTableWidgetItem(elide_text(sum_safe, 72))
+                sum_item.setToolTip(plain_tooltip_text(sum_safe))
+                self.timeline_table.setItem(idx, 4, sum_item)
+        finally:
+            self.timeline_table.setSortingEnabled(was_sorting)
+            self.timeline_table.setUpdatesEnabled(True)
+            self.timeline_table.blockSignals(False)
 
     def _update_enrichment_buttons(self) -> None:
         has_ind = self._selected_indicator_id is not None and self._selected_indicator_id > 0
@@ -1453,7 +1639,10 @@ class AlertsPage(QWidget):
             cnt = counts.get(key, 0)
             lbl = i18n.tr(f"alerts.filter_{key}")
             self._filter_buttons[key].setText(escape_qt_mnemonic(f"{lbl} ({cnt})" if cnt else lbl))
+        preserved_timeline = self._last_timeline
         self._render_table()
+        if self._last_timeline is None and preserved_timeline is not None:
+            self._last_timeline = preserved_timeline
 
         self.mitre_panel.retranslate_ui(i18n)
         if self._selected_record_id:
@@ -1465,6 +1654,15 @@ class AlertsPage(QWidget):
                     mitre_matches=self._last_mitre_matches,
                 )
         self.graph_view.retranslate_ui(i18n)
+        self.graph_mode_btn.setText(escape_qt_mnemonic(i18n.tr("graph.tab_title")))
+        self.timeline_table.setHorizontalHeaderLabels([
+            i18n.tr("timeline.col_time"),
+            i18n.tr("timeline.col_module"),
+            i18n.tr("timeline.col_severity"),
+            i18n.tr("timeline.col_indicators"),
+            i18n.tr("timeline.col_summary"),
+        ])
+        self._render_timeline()
 
     def apply_theme(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
@@ -1480,6 +1678,7 @@ class AlertsPage(QWidget):
         self.tasks_table.apply_theme(tokens)
         self.mitre_panel.apply_theme(tokens)
         self.graph_view.apply_theme(tokens)
+        self.timeline_table.apply_theme(tokens)
 
 
 __all__ = ["AlertsPage"]

@@ -133,12 +133,13 @@ class TopStatusBar(QWidget):
         return default.format(**kwargs) if kwargs else default
 
     def _localized_model_pill_text(self, state: ModelConnectionState) -> str:
-        model_label = elide_text(state.model_name or "LM Studio", 22)
+        backend = state.backend_label or "LM Studio"
         if state.state == "online":
+            model_label = elide_text(state.model_name or backend, 22)
             return self._tr("topbar.model_online", "Çevrimiçi · {model}", model=model_label)
         if state.state == "checking":
             return self._tr("topbar.model_checking", "Kontrol ediliyor…")
-        return self._tr("topbar.model_offline", "Kapalı · {model}", model=model_label)
+        return self._tr("topbar.model_offline", "Kapalı · {model}", model=elide_text(backend, 22))
 
     def set_demo_mode(self, active: bool) -> None:
         """Toggle Demo Mode banner while preserving theme and i18n state."""
@@ -198,9 +199,10 @@ class TopStatusBar(QWidget):
 
     def update_model_state(self, state: ModelConnectionState) -> None:
         self._state = state
+        backend = state.backend_label or "LM Studio"
         pill_text = self._localized_model_pill_text(state)
         self.model_label.setText(pill_text)
-        full_model = state.model_name or "LM Studio"
+        full_model = state.model_name or backend
         full_status = (
             self._tr("topbar.model_online", "Çevrimiçi · {model}", model=full_model)
             if state.state == "online"
@@ -209,8 +211,9 @@ class TopStatusBar(QWidget):
             else self._tr("topbar.model_offline", "Kapalı · {model}", model=full_model)
         )
         tip = self._tr(
-            "topbar.model_tooltip_header",
-            "Yerel LM Studio: {base_url}\nDurum: {status}",
+            "topbar.model_tooltip_header_backend",
+            "Yerel {backend}: {base_url}\nDurum: {status}",
+            backend=backend,
             base_url=state.base_url,
             status=full_status,
         )
@@ -221,6 +224,13 @@ class TopStatusBar(QWidget):
                 detail=state.error_detail[:220],
             )
         self.model_pill.setToolTip(plain_tooltip_text(tip))
+        self.refresh_button.setToolTip(
+            self._tr(
+                "topbar.model_refresh_tooltip_backend",
+                "{backend} bağlantısını yenile",
+                backend=backend,
+            )
+        )
         self._refresh_dot()
 
     def _refresh_dot(self) -> None:

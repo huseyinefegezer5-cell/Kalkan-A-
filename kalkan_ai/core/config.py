@@ -14,6 +14,12 @@ PORTABLE_KEYRING_PREFIX = "KalkanAI-IMAP-Portable-"
 INSTALLED_THREAT_INTEL_KEYRING_SERVICE = "KalkanAI-ThreatIntel"
 PORTABLE_THREAT_INTEL_KEYRING_PREFIX = "KalkanAI-ThreatIntel-Portable-"
 
+LLM_BACKEND_LM_STUDIO = "lm_studio"
+LLM_BACKEND_OLLAMA = "ollama"
+LM_STUDIO_DEFAULT_URL = "http://127.0.0.1:1234/v1"
+OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434/v1"
+LLM_BACKEND_SETTINGS_KEY = "llm_backend"
+
 
 def installed_data_dir(env: Mapping[str, str] | None = None) -> Path:
     """Return the standard installed user data directory (%LOCALAPPDATA%\\KalkanAI on Windows)."""
@@ -127,7 +133,14 @@ class AppConfig:
     """Immutable runtime configuration for Kalkan AI."""
 
     lm_studio_base_url: str = field(
-        default_factory=lambda: os.getenv("LM_STUDIO_BASE_URL", "http://127.0.0.1:1234/v1").rstrip("/")
+        default_factory=lambda: os.getenv("LM_STUDIO_BASE_URL", LM_STUDIO_DEFAULT_URL).rstrip("/")
+    )
+    ollama_base_url: str = field(
+        default_factory=lambda: os.getenv("OLLAMA_BASE_URL", OLLAMA_DEFAULT_URL).rstrip("/")
+    )
+    llm_backend: str = field(
+        default_factory=lambda: os.getenv("KALKAN_LLM_BACKEND", LLM_BACKEND_LM_STUDIO).strip().lower()
+        or LLM_BACKEND_LM_STUDIO
     )
     lm_studio_api_key: str = "lm-studio"
     default_model: str = field(

@@ -8,9 +8,10 @@ Security & UI Invariants:
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
+    QFrame,
     QGraphicsEllipseItem,
     QGraphicsItem,
     QGraphicsLineItem,
@@ -83,10 +84,13 @@ class IncidentGraphView(QWidget):
         self._graph_data: GraphData | None = None
         self._selected_node: GraphNode | None = None
         self._node_items: dict[str, QGraphicsItem] = {}
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self.fit_graph)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(6)
+        root.setContentsMargins(4, 2, 4, 2)
+        root.setSpacing(4)
 
         # Compact responsive toolbar
         bar = QHBoxLayout()
@@ -102,21 +106,25 @@ class IncidentGraphView(QWidget):
         bar.addWidget(self.stats_label, 1)
 
         self.zoom_in_btn = QPushButton("+")
-        self.zoom_in_btn.setFixedWidth(32)
+        self.zoom_in_btn.setFixedSize(34, 28)
         self.zoom_in_btn.setProperty("variant", "secondary")
+        self.zoom_in_btn.setStyleSheet("padding: 0px; font-size: 15px; font-weight: 700;")
         self.zoom_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.zoom_in_btn.clicked.connect(lambda: self.view.scale(1.18, 1.18))
         bar.addWidget(self.zoom_in_btn)
 
         self.zoom_out_btn = QPushButton("-")
-        self.zoom_out_btn.setFixedWidth(32)
+        self.zoom_out_btn.setFixedSize(34, 28)
         self.zoom_out_btn.setProperty("variant", "secondary")
+        self.zoom_out_btn.setStyleSheet("padding: 0px; font-size: 15px; font-weight: 700;")
         self.zoom_out_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.zoom_out_btn.clicked.connect(lambda: self.view.scale(1.0 / 1.18, 1.0 / 1.18))
         bar.addWidget(self.zoom_out_btn)
 
         self.fit_btn = QPushButton()
+        self.fit_btn.setFixedHeight(28)
         self.fit_btn.setProperty("variant", "secondary")
+        self.fit_btn.setStyleSheet("padding: 0px 10px;")
         self.fit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fit_btn.clicked.connect(self.fit_graph)
         bar.addWidget(self.fit_btn)
@@ -126,16 +134,20 @@ class IncidentGraphView(QWidget):
         self.view = QGraphicsView(self.scene, self)
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.view.setMinimumHeight(200)
+        self.view.setFrameShape(QFrame.Shape.NoFrame)
+        self.view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.view.setMinimumHeight(52)
         root.addWidget(self.view, 1)
 
-        # Read-only detail strip for clicked node (never executes URLs/commands)
+        # Read-only detail strip strictly below the graph canvas (never overlaps nodes/edges)
         self.detail_strip_label = QLabel()
         self.detail_strip_label.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_strip_label.setProperty("role", "caption")
         self.detail_strip_label.setWordWrap(True)
-        self.detail_strip_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        root.addWidget(self.detail_strip_label)
+        self.detail_strip_label.setMinimumHeight(20)
+        self.detail_strip_label.setContentsMargins(2, 2, 2, 0)
+        self.detail_strip_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        root.addWidget(self.detail_strip_label, 0)
 
         self.retranslate_ui(self._i18n)
         self.apply_theme(tokens)
@@ -154,11 +166,16 @@ class IncidentGraphView(QWidget):
         return self._selected_node
 
     def clear(self) -> None:
+        self._fit_timer.stop()
         self._graph_data = None
         self._selected_node = None
         self._node_items.clear()
         self.scene.clear()
         self._refresh_labels()
+
+    def schedule_fit(self) -> None:
+        if self._graph_data is not None and self._graph_data.nodes:
+            self._fit_timer.start(0)
 
     def set_graph(self, graph_data: GraphData | None) -> None:
         self._graph_data = graph_data
@@ -166,12 +183,28 @@ class IncidentGraphView(QWidget):
         self._render_scene()
         self._refresh_labels()
         self.fit_graph()
+        self.schedule_fit()
 
     def fit_graph(self) -> None:
         rect = self.scene.itemsBoundingRect()
         if not rect.isNull() and rect.width() > 0 and rect.height() > 0:
-            padded = rect.adjusted(-36, -36, 36, 36)
+            padded = rect.adjusted(-28, -28, 28, 28)
+            self.scene.setSceneRect(padded)
+            self.view.resetTransform()
             self.view.fitInView(padded, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.schedule_fit()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.isVisible():
+            self.schedule_fit()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._fit_timer.stop()
+        super().closeEvent(event)
 
     def _on_node_clicked(self, node: GraphNode) -> None:
         self._selected_node = node

@@ -324,9 +324,13 @@ class AnalysisToolsController(QObject):
         threat_intel_repo = self._threat_intel_repo
         rule_engine = self._rule_engine
 
+        ep_soc = getattr(self._window, "endpoint_soc", None)
+        custom_rule_engine = ep_soc.get_rule_engine() if (ep_soc is not None and hasattr(ep_soc, "get_rule_engine")) else None
+
         def worker_task() -> FileStaticAnalysisReport:
             analyzer = FileStaticAnalyzer(
                 rule_engine=rule_engine,
+                custom_rule_engine=custom_rule_engine,
                 ioc_repo=ioc_repo,
                 threat_intel_repo=threat_intel_repo,
             )

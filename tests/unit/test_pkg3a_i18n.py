@@ -208,7 +208,7 @@ class TestPkg3aI18n(unittest.TestCase):
             topbar.retranslate_ui(i18n_tr)
             sidebar.retranslate_ui(i18n_tr, version="1.1.0")
 
-            self.assertEqual(topbar.model_label.text(), "Kapalı · qwen/qwen3.5-9b")
+            self.assertEqual(topbar.model_label.text(), "Kapalı · LM Studio")
             self.assertEqual(topbar.alert_button.text(), "Uyarılar (7)")
             self.assertEqual(topbar.settings_button.text(), "⚙ Ayarlar")
             self.assertFalse(sidebar._compact)

@@ -28,6 +28,7 @@ from kalkan_ai.endpoint.system_inventory import (
     run_allowlisted_powershell,
 )
 from kalkan_ai.engines.url_analyzer import classify_ip_host
+from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine
 
 _CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
 _RFC1918_NETWORKS: tuple[ipaddress.IPv4Network, ...] = (
@@ -249,12 +250,14 @@ class NetworkProcessHunter:
         platform_name: str | None = None,
         ps_runner: Callable[[str], CommandResult] | None = None,
         command_timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        rule_engine: CustomRuleEngine | None = None,
     ):
         self.ioc_repo = ioc_repo
         self.threat_intel_repo = threat_intel_repo
         self.platform_name = platform_name if platform_name is not None else sys.platform
         self._ps_runner = ps_runner
         self.command_timeout = command_timeout
+        self._rule_engine = rule_engine
 
     def _run_ps(self, command_id: str) -> CommandResult:
         if self._ps_runner is not None:
@@ -413,16 +416,31 @@ class NetworkProcessHunter:
 
             intel = intel_map.get(remote_clean) if is_ext else None
             if intel is not None:
-                matched_count += 1
                 m_count = int(intel["matched_ioc_count"])
                 t_level = str(intel["threat_level"])
-                m_sources = tuple(intel["match_sources"])
+                m_sources = list(intel["match_sources"])
                 m_summary = str(intel["match_summary"])
             else:
                 m_count = 0
                 t_level = "NONE"
-                m_sources = ()
+                m_sources = []
                 m_summary = ""
+
+            # PAKET 4B: Evaluate Sigma-Lite `process` rules read-only (upward-only boost)
+            if self._rule_engine is not None and (proc_name or exec_path):
+                proc_hits = self._rule_engine.evaluate(f"{proc_name} {exec_path}", target="process")
+                if proc_hits:
+                    m_count += len(proc_hits)
+                    if "sigma_lite" not in m_sources:
+                        m_sources.append("sigma_lite")
+                    for h in proc_hits:
+                        if _THREAT_RANK.get(h.severity, 0) > _THREAT_RANK.get(t_level, 0):
+                            t_level = h.severity
+                    rule_note = ", ".join(h.rule_id for h in proc_hits[:2])
+                    m_summary = f"{m_summary} · Sigma-Lite({rule_note})" if m_summary else f"Sigma-Lite({rule_note})"
+
+            if m_count > 0:
+                matched_count += 1
 
             rows.append(
                 NetworkConnectionRow(
@@ -439,7 +457,7 @@ class NetworkProcessHunter:
                     is_external_public=is_ext,
                     matched_ioc_count=m_count,
                     threat_level=t_level,
-                    match_sources=m_sources,
+                    match_sources=tuple(m_sources),
                     match_summary=m_summary,
                 )
             )

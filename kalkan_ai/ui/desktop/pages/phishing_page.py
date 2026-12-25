@@ -161,7 +161,7 @@ class PhishingPage(QWidget):
         bottom_bar = QHBoxLayout()
         bottom_bar.setSpacing(10)
 
-        self.privacy_hint = QLabel("Yerel analiz · Mesaj içerikleri cihazınızdaki LM Studio dışına gönderilmez · 0 / 12.000")
+        self.privacy_hint = QLabel("Yerel analiz · Mesaj içerikleri cihazınızdaki yerel AI dışına gönderilmez · 0 / 12.000")
         self.privacy_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.privacy_hint.setProperty("role", "caption")
         self.privacy_hint.setWordWrap(True)
@@ -287,7 +287,7 @@ class PhishingPage(QWidget):
         self.privacy_hint.setText(
             self._tr(
                 "phishing.privacy_hint",
-                "Yerel analiz · Mesaj içerikleri cihazınızdaki LM Studio dışına gönderilmez · {count} / 12.000",
+                "Yerel analiz · Mesaj içerikleri cihazınızdaki yerel AI dışına gönderilmez · {count} / 12.000",
                 count=f"{length:,}",
             )
         )

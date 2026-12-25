@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -24,7 +24,13 @@ from PySide6.QtWidgets import (
 )
 
 from kalkan_ai.ai import LocalLMStudioClient, SocAssistant, SocReadOnlyToolbox
-from kalkan_ai.core.config import AppConfig, resolve_asset_path
+from kalkan_ai.core.config import (
+    LLM_BACKEND_LM_STUDIO,
+    LLM_BACKEND_OLLAMA,
+    LLM_BACKEND_SETTINGS_KEY,
+    AppConfig,
+    resolve_asset_path,
+)
 from kalkan_ai.core.logging import get_logger
 from kalkan_ai.core.sanitization import redact_credentials
 from kalkan_ai.core.schemas import IncidentStatus, IocType
@@ -68,6 +74,7 @@ from kalkan_ai.services import (
     NotificationPayload,
     NotificationService,
     ReportingService,
+    TimelineCorrelator,
     extract_sender_address,
 )
 from kalkan_ai.single_instance import (
@@ -119,7 +126,7 @@ _logger = get_logger("kalkan_ai.ui.desktop.main_window")
 _RAW_EXC_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning)):\s*")
 
 APP_USER_MODEL_ID = "KalkanAI.LocalSOC.Desktop"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 
 def _configure_windows_app_id(app_id: str = APP_USER_MODEL_ID) -> bool:
@@ -159,6 +166,8 @@ def _format_user_error(raw_message: str, secret: str = "") -> str:
 
 class KalkanWindow(QMainWindow):
     """Commercial-grade native Windows 11 DWM desktop application for Kalkan AI Local SOC."""
+
+    _assistant_stream_token = Signal(str)
 
     def __init__(
         self,
@@ -204,8 +213,12 @@ class KalkanWindow(QMainWindow):
         # 2. Core Backend Services (PHASE 2–7 — untouched business logic)
         self.risk_engine = RiskScoringEngine()
         self.phishing_engine = PhishingEngine(risk_engine=self.risk_engine)
+        saved_backend = str(self.settings_repo.get(LLM_BACKEND_SETTINGS_KEY) or self.config.llm_backend or LLM_BACKEND_LM_STUDIO).strip().lower()
+        active_backend = saved_backend if saved_backend in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA} else LLM_BACKEND_LM_STUDIO
+        active_base_url = self.config.ollama_base_url if active_backend == LLM_BACKEND_OLLAMA else self.config.lm_studio_base_url
         self.llm_client = LocalLMStudioClient(
-            base_url=self.config.lm_studio_base_url,
+            backend=active_backend,
+            base_url=active_base_url,
             model=self.config.default_model,
             llm_timeout=self.config.llm_timeout,
         )
@@ -280,8 +293,9 @@ class KalkanWindow(QMainWindow):
         # 3. Centralized UI State & Theme Controllers
         self.async_runner = AsyncRunner(self)
         self.model_status = ModelStatusController(
-            base_url=self.config.lm_studio_base_url,
+            base_url=self.llm_client.base_url,
             default_model=self.config.default_model,
+            backend_label="Ollama" if self.llm_client.backend == LLM_BACKEND_OLLAMA else "LM Studio",
             parent=self,
         )
         self.busy_registry = BusyStateRegistry(self)
@@ -294,7 +308,9 @@ class KalkanWindow(QMainWindow):
         self.demo_controller.demo_mode_changed.connect(self._on_demo_mode_changed)
         self.analysis_tools = AnalysisToolsController(self, parent=self)
         self.endpoint_soc = EndpointSocController(self, parent=self)
+        self.analysis_service.custom_rule_engine = self.endpoint_soc.get_rule_engine()
         self.sentinel_controller = ActiveSentinelController(self, parent=self)
+        self._assistant_stream_token.connect(self._on_assistant_stream_token)
 
         self._status_check_in_progress = False
         self._ioc_search_inflight_count = 0
@@ -475,15 +491,40 @@ class KalkanWindow(QMainWindow):
         if self._settings_dialog is not None:
             self._settings_dialog.retranslate_ui(i18n)
 
+    def _on_assistant_stream_token(self, token: str) -> None:
+        if hasattr(self, "assistant_page") and self.busy_registry.is_busy("assistant"):
+            self.assistant_page.append_stream_token(token)
+
+    def _apply_llm_backend(self, backend: str) -> None:
+        norm = str(backend or LLM_BACKEND_LM_STUDIO).strip().lower()
+        if norm not in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA}:
+            norm = LLM_BACKEND_LM_STUDIO
+        base_url = self.config.ollama_base_url if norm == LLM_BACKEND_OLLAMA else self.config.lm_studio_base_url
+        label = "Ollama" if norm == LLM_BACKEND_OLLAMA else "LM Studio"
+        self.llm_client = LocalLMStudioClient(
+            backend=norm,
+            base_url=base_url,
+            model=self.config.default_model,
+            llm_timeout=self.config.llm_timeout,
+        )
+        self.analysis_service.llm_client = self.llm_client
+        self.cve_analyzer.llm_client = self.llm_client
+        self.soc_assistant.llm_client = self.llm_client
+        self.model_status.set_backend(base_url, label, default_model=self.config.default_model)
+        self.refresh_status()
+
     def _on_demo_mode_changed(self, active: bool) -> None:
         self.topbar.set_demo_mode(active)
         self.alerts_page.set_demo_mode(active)
+        self.endpoint_soc.set_demo_mode(active)
+        self.analysis_service.custom_rule_engine = self.endpoint_soc.get_rule_engine()
         self.sentinel_controller.set_demo_mode(active)
         if self._settings_dialog is not None:
             self._settings_dialog.sync_state(
                 demo_active=active,
                 sentinel_status=self.sentinel_controller.status_code,
                 db_path_text=str(self.db_path),
+                rule_engine=self.endpoint_soc.get_rule_engine(),
             )
         key = "demo.entered_toast" if active else "demo.exited_toast"
         self.show_toast(self.i18n_controller.tr(key), level="warning" if active else "info")
@@ -496,14 +537,18 @@ class KalkanWindow(QMainWindow):
                 demo_active=self.demo_controller.is_demo_active,
                 sentinel_config=self.sentinel_controller.config,
                 sentinel_status=self.sentinel_controller.status_code,
-                lm_endpoint=self.config.lm_studio_base_url,
+                llm_backend=self.llm_client.backend,
+                lm_endpoint=self.llm_client.base_url,
                 db_path_text=str(self.db_path),
+                rule_engine=self.endpoint_soc.get_rule_engine(),
+                settings_repo=self.settings_repo,
                 parent=self,
             )
             dlg.language_selected.connect(self.i18n_controller.set_language)
             dlg.theme_selected.connect(self.theme_manager.set_mode)
             dlg.demo_toggle_requested.connect(self.demo_controller.toggle_demo)
             dlg.sentinel_config_changed.connect(self.sentinel_controller.update_config)
+            dlg.llm_backend_selected.connect(self._apply_llm_backend)
             self.sentinel_controller.status_changed.connect(
                 lambda st: self._settings_dialog.sync_state(sentinel_status=st) if self._settings_dialog is not None else None
             )
@@ -517,8 +562,10 @@ class KalkanWindow(QMainWindow):
                 demo_active=self.demo_controller.is_demo_active,
                 sentinel_config=self.sentinel_controller.config,
                 sentinel_status=self.sentinel_controller.status_code,
-                lm_endpoint=self.config.lm_studio_base_url,
+                llm_backend=self.llm_client.backend,
+                lm_endpoint=self.llm_client.base_url,
                 db_path_text=str(self.db_path),
+                rule_engine=self.endpoint_soc.get_rule_engine(),
             )
         self._settings_dialog.show()
         self._settings_dialog.raise_()
@@ -1091,6 +1138,16 @@ class KalkanWindow(QMainWindow):
             tasks=tasks,
             playbook_progress=playbook_progress,
         )
+        correlator = TimelineCorrelator(
+            incident_repo=self.incident_repo,
+            analysis_repo=self.analysis_repo,
+            ioc_repo=self.ioc_repo,
+            cve_repo=self.cve_repo,
+            inventory_repo=self.inventory_repo,
+        )
+        timeline = correlator.correlate_incident(clean_id)
+        if timeline.entries:
+            self.alerts_page.set_correlated_timeline(timeline)
 
     def toggle_incident_playbook_step(
         self, incident_id: str, technique_id: str, step_id: str, completed: bool
@@ -1737,9 +1794,14 @@ class KalkanWindow(QMainWindow):
         if self.busy_registry.is_busy("assistant"):
             return
         self.busy_registry.set_busy("assistant", True)
+        self.assistant_page.start_streaming()
 
         def worker_task():
-            return self.soc_assistant.ask(question, allow_offline_summary=True)
+            return self.soc_assistant.ask(
+                question,
+                allow_offline_summary=True,
+                on_token=self._assistant_stream_token.emit,
+            )
 
         def done(answer) -> None:
             self.busy_registry.set_busy("assistant", False)

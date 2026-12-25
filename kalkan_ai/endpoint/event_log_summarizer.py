@@ -21,6 +21,11 @@ from kalkan_ai.ai.prompt_manager import build_event_log_summary_prompt
 from kalkan_ai.ai.response_validator import SocAssistantResponse
 from kalkan_ai.core.exceptions import LLMConnectionError, LLMSchemaError, LocalLLMOfflineError
 from kalkan_ai.endpoint.network_process_hunter import parse_ps_json_items
+from kalkan_ai.endpoint.powershell_deobfuscator import (
+    HIGH_RISK_INDICATORS,
+    deobfuscate_powershell,
+)
+from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine
 from kalkan_ai.endpoint.system_inventory import (
     CollectionStatus,
     CommandResult,
@@ -161,7 +166,7 @@ class WindowsEventRecord:
     """Single sanitized read-only Windows Event Log entry from the last 24 hours."""
 
     timestamp: str
-    channel: str  # "System" | "PowerShell" | "Security"
+    channel: str  # "System" | "PowerShell" | "Security" | "Sysmon"
     event_id: int
     level: str
     provider: str
@@ -169,6 +174,10 @@ class WindowsEventRecord:
     severity: str  # "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
     high_risk: bool
     risk_reason: str = ""
+    decoded_preview: str = ""
+    obfuscation_techniques: tuple[str, ...] = ()
+    obfuscation_indicators: tuple[str, ...] = ()
+    matched_rules: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -181,6 +190,10 @@ class WindowsEventRecord:
             "severity": self.severity,
             "high_risk": self.high_risk,
             "risk_reason": self.risk_reason,
+            "decoded_preview": self.decoded_preview,
+            "obfuscation_techniques": list(self.obfuscation_techniques),
+            "obfuscation_indicators": list(self.obfuscation_indicators),
+            "matched_rules": [dict(m) for m in self.matched_rules],
         }
 
 
@@ -201,15 +214,23 @@ class EventLogSummaryReport:
     warnings: tuple[str, ...]
     events: tuple[WindowsEventRecord, ...]
     collected_at: str
+    sysmon_status: CollectionStatus = CollectionStatus.NOT_SUPPORTED
+    sysmon_available: bool = False
+    obfuscated_ps_count: int = 0
+    custom_rule_matches_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "system_status": self.system_status.value,
             "powershell_status": self.powershell_status.value,
             "security_status": self.security_status.value,
+            "sysmon_status": self.sysmon_status.value,
+            "sysmon_available": self.sysmon_available,
             "security_permission_denied": self.security_permission_denied,
             "total_events": self.total_events,
             "high_risk_count": self.high_risk_count,
+            "obfuscated_ps_count": self.obfuscated_ps_count,
+            "custom_rule_matches_count": self.custom_rule_matches_count,
             "counts_by_channel": dict(self.counts_by_channel),
             "counts_by_id": {str(k): v for k, v in self.counts_by_id.items()},
             "deterministic_summary_tr": list(self.deterministic_summary_tr),
@@ -253,10 +274,17 @@ class WindowsEventLogSummarizer:
         platform_name: str | None = None,
         ps_runner: Callable[[str], CommandResult] | None = None,
         command_timeout: float = EVENT_LOG_COMMAND_TIMEOUT,
+        rule_engine: CustomRuleEngine | None = None,
     ):
         self.platform_name = platform_name if platform_name is not None else sys.platform
         self._ps_runner = ps_runner
         self.command_timeout = min(15.0, max(1.0, float(command_timeout)))
+        self._rule_engine = rule_engine
+
+    def _get_rule_engine(self) -> CustomRuleEngine:
+        if self._rule_engine is not None:
+            return self._rule_engine
+        return CustomRuleEngine.load_default(demo_mode=False)
 
     def _run_ps(self, command_id: str) -> CommandResult:
         if self._ps_runner is not None:
@@ -323,6 +351,13 @@ class WindowsEventLogSummarizer:
             if _SECURITY_SERVICE_DISABLED_RE.search(message_clean):
                 return "HIGH", True, "Güvenlik servisi başlangıç türü devre dışı bırakıldı (7040)"
             return "LOW", False, ""
+        if channel == "Sysmon":
+            if event_id == 1:
+                if _SUSPICIOUS_PS_4104_RE.search(message_clean) or _SUSPICIOUS_SERVICE_7045_RE.search(message_clean):
+                    return "HIGH", True, "Sysmon: Şüpheli süreç oluşturma / komut satırı (Event ID 1)"
+                return "LOW", False, ""
+            if event_id in {3, 22}:
+                return "LOW", False, ""
         return "LOW", False, ""
 
     def collect_and_summarize(self) -> EventLogSummaryReport:
@@ -350,6 +385,21 @@ class WindowsEventLogSummarizer:
         ps_status, ps_items, ps_warn = self._collect_channel("eventlog_powershell_24h", "PowerShell")
         sec_status, sec_items, sec_warn = self._collect_channel("eventlog_security_24h", "Security")
 
+        # Optional Sysmon channel (silent skip if not installed / inaccessible)
+        sysmon_status = CollectionStatus.NOT_SUPPORTED
+        sysmon_items: list[dict[str, Any]] = []
+        sysmon_available = False
+        try:
+            sm_status, sm_items, _sm_warn = self._collect_channel("eventlog_sysmon_24h", "Sysmon")
+            sysmon_status = sm_status
+            if sm_status == CollectionStatus.COLLECTED:
+                sysmon_available = True
+                sysmon_items = sm_items
+        except Exception:
+            sysmon_status = CollectionStatus.NOT_SUPPORTED
+            sysmon_available = False
+            sysmon_items = []
+
         security_perm_denied = sec_status == CollectionStatus.PERMISSION_DENIED
         for w in (sys_warn, ps_warn):
             if w:
@@ -365,14 +415,23 @@ class WindowsEventLogSummarizer:
         failed_4625_count = sum(1 for item in sec_items if _safe_event_id(item.get("Id")) == 4625)
 
         counts_by_channel: dict[str, int] = {"System": 0, "PowerShell": 0, "Security": 0}
+        if sysmon_available:
+            counts_by_channel["Sysmon"] = 0
         counts_by_id: dict[int, int] = {}
         records: list[WindowsEventRecord] = []
+        obfuscated_ps_count = 0
+        custom_rule_matches_count = 0
+        rule_engine = self._get_rule_engine()
 
-        for channel_name, raw_items in (
+        channel_batches: list[tuple[str, list[dict[str, Any]]]] = [
             ("System", sys_items),
             ("PowerShell", ps_items),
             ("Security", sec_items),
-        ):
+        ]
+        if sysmon_available:
+            channel_batches.append(("Sysmon", sysmon_items))
+
+        for channel_name, raw_items in channel_batches:
             for item in raw_items:
                 eid = _safe_event_id(item.get("Id"))
                 if eid <= 0:
@@ -380,7 +439,8 @@ class WindowsEventLogSummarizer:
                 ts = parse_event_timestamp(item.get("TimeCreated"))
                 level = _clean_event_text(item.get("LevelDisplayName") or "Information", max_len=32)
                 provider = _clean_event_text(item.get("ProviderName") or channel_name, max_len=80)
-                msg_clean = _clean_event_text(item.get("Message") or "", max_len=280)
+                raw_msg = str(item.get("Message") or "")
+                msg_clean = _clean_event_text(raw_msg, max_len=280)
 
                 sev, high_risk, reason = self._classify_event(
                     channel=channel_name,
@@ -388,6 +448,52 @@ class WindowsEventLogSummarizer:
                     message_clean=msg_clean,
                     failed_logon_count=failed_4625_count,
                 )
+
+                decoded_preview = ""
+                obf_techniques: tuple[str, ...] = ()
+                obf_indicators: tuple[str, ...] = ()
+
+                if (channel_name == "PowerShell" and eid == 4104) or (channel_name == "Sysmon" and eid == 1):
+                    deobf = deobfuscate_powershell(raw_msg)
+                    if deobf.is_obfuscated:
+                        obfuscated_ps_count += 1
+                        decoded_preview = _clean_event_text(deobf.decoded_text, max_len=280)
+                        obf_techniques = deobf.techniques
+                        obf_indicators = deobf.indicators
+                        high_ind_hits = [ind for ind in deobf.indicators if ind in HIGH_RISK_INDICATORS]
+                        if len(high_ind_hits) >= 2:
+                            sev = "CRITICAL"
+                        elif high_ind_hits or _SEV_RANK.get(sev, 0) < _SEV_RANK["HIGH"]:
+                            sev = "HIGH"
+                        high_risk = True
+                        if deobf.risk_boost_reason:
+                            reason = deobf.risk_boost_reason
+
+                # PAKET 4B: Evaluate active custom/built-in Sigma-Lite event_log rules (upward-only risk boost)
+                eval_text = f"{raw_msg}\n{decoded_preview}" if decoded_preview else raw_msg
+                rule_hits = rule_engine.evaluate(eval_text, target="event_log")
+                matched_rules: tuple[dict[str, Any], ...] = ()
+                if rule_hits:
+                    matched_rules = tuple(
+                        {
+                            "rule_id": m.rule_id,
+                            "title": m.title,
+                            "severity": m.severity,
+                            "mitre_technique": m.mitre_technique,
+                        }
+                        for m in rule_hits
+                    )
+                    custom_rule_matches_count += len(rule_hits)
+                    for m in rule_hits:
+                        if _SEV_RANK.get(m.severity, 0) > _SEV_RANK.get(sev, 0):
+                            sev = m.severity
+                        if m.severity in {"HIGH", "CRITICAL"}:
+                            high_risk = True
+                    top_hit = rule_hits[0]
+                    mitre_tag = f" ({top_hit.mitre_technique})" if top_hit.mitre_technique else ""
+                    rule_note = f"Kural [{top_hit.rule_id}]: {top_hit.title}{mitre_tag}"
+                    reason = f"{reason} · {rule_note}" if reason else rule_note
+
                 counts_by_channel[channel_name] = counts_by_channel.get(channel_name, 0) + 1
                 counts_by_id[eid] = counts_by_id.get(eid, 0) + 1
                 records.append(
@@ -401,6 +507,10 @@ class WindowsEventLogSummarizer:
                         severity=sev,
                         high_risk=high_risk,
                         risk_reason=reason,
+                        decoded_preview=decoded_preview,
+                        obfuscation_techniques=obf_techniques,
+                        obfuscation_indicators=obf_indicators,
+                        matched_rules=matched_rules,
                     )
                 )
 
@@ -415,15 +525,32 @@ class WindowsEventLogSummarizer:
             summary_tr.append("Son 24 saatte izlenen kritik olay kimliklerinde (7045/7040/104/4104/4625/4720/1102) kayıt bulunmadı.")
             summary_en.append("No matching critical events (7045/7040/104/4104/4625/4720/1102) were found in the last 24 hours.")
         else:
+            sysmon_part_tr = f", Sysmon: {counts_by_channel.get('Sysmon', 0)}" if sysmon_available else ""
+            sysmon_part_en = f", Sysmon: {counts_by_channel.get('Sysmon', 0)}" if sysmon_available else ""
             summary_tr.append(
                 f"Son 24 saatte toplam {len(records)} olay incelendi (System: {counts_by_channel['System']}, "
-                f"PowerShell: {counts_by_channel['PowerShell']}, Security: {counts_by_channel['Security']}); "
+                f"PowerShell: {counts_by_channel['PowerShell']}, Security: {counts_by_channel['Security']}{sysmon_part_tr}); "
                 f"{high_risk_count} yüksek riskli bulgu işaretlendi."
             )
             summary_en.append(
                 f"Analyzed {len(records)} events in the last 24h (System: {counts_by_channel['System']}, "
-                f"PowerShell: {counts_by_channel['PowerShell']}, Security: {counts_by_channel['Security']}); "
+                f"PowerShell: {counts_by_channel['PowerShell']}, Security: {counts_by_channel['Security']}{sysmon_part_en}); "
                 f"{high_risk_count} high-risk findings flagged."
+            )
+
+        if obfuscated_ps_count:
+            summary_tr.append(
+                f"Gizlenmiş PowerShell komutu çözüldü: {obfuscated_ps_count} olayda deobfuscation bulgusu saptandı."
+            )
+            summary_en.append(
+                f"Obfuscated PowerShell commands decoded: {obfuscated_ps_count} events flagged by deobfuscation."
+            )
+        if custom_rule_matches_count:
+            summary_tr.append(
+                f"Sigma-Lite kural eşleşmesi: {custom_rule_matches_count} kural bulgusu saptandı."
+            )
+            summary_en.append(
+                f"Sigma-Lite rule matches: {custom_rule_matches_count} rule detections flagged."
             )
 
         cleared_cnt = counts_by_id.get(104, 0) + counts_by_id.get(1102, 0)
@@ -465,6 +592,10 @@ class WindowsEventLogSummarizer:
             warnings=tuple(warnings),
             events=tuple(records),
             collected_at=collected_at,
+            sysmon_status=sysmon_status,
+            sysmon_available=sysmon_available,
+            obfuscated_ps_count=obfuscated_ps_count,
+            custom_rule_matches_count=custom_rule_matches_count,
         )
 
 

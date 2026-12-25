@@ -119,8 +119,49 @@ MAX_LLM_JSON_CHARS = 100_000
 MAX_JSON_BRACE_PROBES = 64
 
 
+def _extract_balanced_json_object(text: str) -> dict[str, Any] | None:
+    """Extract the outermost balanced `{...}` JSON object while respecting quoted strings."""
+    n = len(text)
+    probes = 0
+    i = 0
+    while i < n and probes < MAX_JSON_BRACE_PROBES:
+        start = text.find("{", i)
+        if start < 0:
+            break
+        probes += 1
+        depth = 0
+        in_str = False
+        escape = False
+        for j in range(start, n):
+            ch = text[j]
+            if in_str:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    candidate = text[start : j + 1]
+                    try:
+                        parsed = json.loads(candidate)
+                        if isinstance(parsed, dict):
+                            return parsed
+                    except (json.JSONDecodeError, RecursionError):
+                        break
+        i = start + 1
+    return None
+
+
 def clean_json(text: str) -> dict[str, Any]:
-    """Remove reasoning/code fences and recover a JSON object robustly with bounded O(N) scanning."""
+    """Remove reasoning/code fences and recover a balanced JSON object robustly with bounded O(N) scanning."""
     if not isinstance(text, str):
         raise LLMSchemaError("Model geçerli bir metin yanıtı döndürmedi.")
     if len(text) > MAX_LLM_JSON_CHARS:
@@ -134,6 +175,9 @@ def clean_json(text: str) -> dict[str, Any]:
             return value
     except (json.JSONDecodeError, RecursionError):
         pass
+    balanced = _extract_balanced_json_object(text)
+    if balanced is not None:
+        return balanced
     decoder = json.JSONDecoder()
     probes = 0
     for match in re.finditer(r"\{", text):

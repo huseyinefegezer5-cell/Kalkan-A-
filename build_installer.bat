@@ -11,7 +11,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-set "APP_VERSION=1.3.0"
+set "APP_VERSION=1.4.0"
 set "REBUILD_EXE=0"
 set "NO_PAUSE=0"
 set "DIST_ROOT="

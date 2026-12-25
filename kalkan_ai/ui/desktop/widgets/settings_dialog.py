@@ -1,6 +1,10 @@
 """Categorical Settings dialog with 5 sidebar sections & interactive 'How to Use' guide (PAKET 3J)."""
 from __future__ import annotations
 
+from pathlib import Path
+
+from typing import Any
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -14,15 +18,26 @@ from PySide6.QtWidgets import (
     QListWidget,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from kalkan_ai.core.config import (
+    LLM_BACKEND_LM_STUDIO,
+    LLM_BACKEND_OLLAMA,
+    LLM_BACKEND_SETTINGS_KEY,
+    LM_STUDIO_DEFAULT_URL,
+    OLLAMA_DEFAULT_URL,
+)
 from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.endpoint.active_sentinel import ALLOWED_IMAP_INTERVAL_MINUTES, SentinelConfig
-from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, sanitize_ui_text
+from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine, RuleValidationError
+from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, plain_tooltip_text, risk_level_label_tr, sanitize_ui_text
 from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeMode, ThemeTokens
+from kalkan_ai.ui.desktop.widgets.data_table import KalkanTableWidget
 from kalkan_ai.ui.desktop.widgets.glass_surface import GlassCard
 
 _GUIDE_MODULE_KEYS: tuple[str, ...] = (
@@ -48,6 +63,7 @@ class SettingsDialog(QDialog):
     theme_selected = Signal(object)  # ThemeMode
     demo_toggle_requested = Signal()
     sentinel_config_changed = Signal(object)  # SentinelConfig
+    llm_backend_selected = Signal(str)  # "lm_studio" | "ollama"
 
     def __init__(
         self,
@@ -58,7 +74,10 @@ class SettingsDialog(QDialog):
         sentinel_config: SentinelConfig | None = None,
         sentinel_status: str = "off",
         lm_endpoint: str = "http://127.0.0.1:1234/v1",
+        llm_backend: str = LLM_BACKEND_LM_STUDIO,
         db_path_text: str = "",
+        rule_engine: CustomRuleEngine | None = None,
+        settings_repo: Any | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
@@ -67,8 +86,26 @@ class SettingsDialog(QDialog):
         self._demo_active = bool(demo_active)
         self._sentinel_config: SentinelConfig = sentinel_config or SentinelConfig()
         self._sentinel_status: str = sentinel_status or "off"
-        self._lm_endpoint: str = str(lm_endpoint or "http://127.0.0.1:1234/v1")
+        self._settings_repo = settings_repo
+        initial_backend = str(llm_backend or LLM_BACKEND_LM_STUDIO).strip().lower()
+        if not self._demo_active and self._settings_repo is not None:
+            saved_backend = self._settings_repo.get(LLM_BACKEND_SETTINGS_KEY)
+            if saved_backend in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA}:
+                initial_backend = str(saved_backend)
+        self._llm_backend: str = (
+            initial_backend if initial_backend in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA} else LLM_BACKEND_LM_STUDIO
+        )
+        default_ep = OLLAMA_DEFAULT_URL if self._llm_backend == LLM_BACKEND_OLLAMA else LM_STUDIO_DEFAULT_URL
+        self._lm_endpoint: str = str(lm_endpoint or default_ep)
+        if self._llm_backend == LLM_BACKEND_OLLAMA and self._lm_endpoint == LM_STUDIO_DEFAULT_URL:
+            self._lm_endpoint = OLLAMA_DEFAULT_URL
         self._db_path_text: str = str(db_path_text or "")
+        self._external_rule_engine: bool = rule_engine is not None
+        self._rule_engine: CustomRuleEngine = rule_engine or self._build_rule_engine(
+            demo_active=self._demo_active,
+            db_path_text=self._db_path_text,
+        )
+        self._rules_status_is_default: bool = True
         self._guide_cards: list[tuple[GlassCard, QLabel, QLabel, str]] = []
 
         self.setMinimumSize(680, 520)
@@ -95,7 +132,8 @@ class SettingsDialog(QDialog):
         body.setSpacing(14)
 
         self.category_list = QListWidget()
-        self.category_list.setFixedWidth(205)
+        self.category_list.setFixedWidth(224)
+        self.category_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.category_list.setSpacing(4)
         for _ in range(5):
             self.category_list.addItem("")
@@ -129,6 +167,7 @@ class SettingsDialog(QDialog):
             demo_active=self._demo_active,
             sentinel_config=self._sentinel_config,
             sentinel_status=self._sentinel_status,
+            llm_backend=self._llm_backend,
             lm_endpoint=self._lm_endpoint,
             db_path_text=self._db_path_text,
         )
@@ -274,6 +313,70 @@ class SettingsDialog(QDialog):
         sc_l.addWidget(self.sentinel_tray_check)
 
         self.extra_sections_layout.addWidget(self.sentinel_card)
+
+        # PAKET 4B: Custom Detection Rules (Sigma-Lite) Management Card
+        self.rules_card = GlassCard(elevated=True)
+        rc_l = QVBoxLayout(self.rules_card)
+        rc_l.setContentsMargins(16, 14, 16, 14)
+        rc_l.setSpacing(10)
+
+        self.rules_section_label = QLabel()
+        self.rules_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.rules_section_label.setProperty("role", "section-title")
+        rc_l.addWidget(self.rules_section_label)
+
+        self.rules_subtitle_label = QLabel()
+        self.rules_subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.rules_subtitle_label.setProperty("role", "subtitle")
+        self.rules_subtitle_label.setWordWrap(True)
+        rc_l.addWidget(self.rules_subtitle_label)
+
+        self.rules_table = KalkanTableWidget(
+            ["Kural", "Hedef", "Önem", "MITRE", "Durum"],
+            badge_columns=(2,),
+        )
+        self.rules_table.setMinimumHeight(180)
+        self.rules_table.setColumnWidth(0, 210)
+        self.rules_table.setColumnWidth(1, 80)
+        self.rules_table.setColumnWidth(2, 85)
+        self.rules_table.setColumnWidth(3, 85)
+        rc_l.addWidget(self.rules_table)
+
+        rules_btn_row = QHBoxLayout()
+        rules_btn_row.setSpacing(6)
+        self.rules_toggle_button = QPushButton()
+        self.rules_toggle_button.setProperty("variant", "secondary")
+        self.rules_toggle_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.rules_toggle_button.setStyleSheet("padding: 6px 10px;")
+        self.rules_toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rules_toggle_button.clicked.connect(self.toggle_selected_rule)
+        rules_btn_row.addWidget(self.rules_toggle_button)
+
+        self.rules_import_button = QPushButton()
+        self.rules_import_button.setProperty("variant", "secondary")
+        self.rules_import_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.rules_import_button.setStyleSheet("padding: 6px 10px;")
+        self.rules_import_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rules_import_button.clicked.connect(self._browse_import_rules)
+        rules_btn_row.addWidget(self.rules_import_button)
+
+        self.rules_export_button = QPushButton()
+        self.rules_export_button.setProperty("variant", "ghost")
+        self.rules_export_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.rules_export_button.setStyleSheet("padding: 6px 10px;")
+        self.rules_export_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rules_export_button.clicked.connect(self._browse_export_rules)
+        rules_btn_row.addWidget(self.rules_export_button)
+        rules_btn_row.addStretch(1)
+        rc_l.addLayout(rules_btn_row)
+
+        self.rules_status_label = QLabel()
+        self.rules_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.rules_status_label.setProperty("role", "caption")
+        self.rules_status_label.setWordWrap(True)
+        rc_l.addWidget(self.rules_status_label)
+
+        self.extra_sections_layout.addWidget(self.rules_card)
         lay.addLayout(self.extra_sections_layout)
         lay.addStretch(1)
         return page
@@ -296,6 +399,19 @@ class SettingsDialog(QDialog):
         self.privacy_section_label.setTextFormat(Qt.TextFormat.PlainText)
         self.privacy_section_label.setProperty("role", "section-title")
         pc_l.addWidget(self.privacy_section_label)
+
+        backend_row = QHBoxLayout()
+        backend_row.setSpacing(8)
+        self.privacy_backend_label = QLabel()
+        self.privacy_backend_label.setTextFormat(Qt.TextFormat.PlainText)
+        backend_row.addWidget(self.privacy_backend_label)
+        self.privacy_backend_combo = QComboBox()
+        self.privacy_backend_combo.setMinimumHeight(34)
+        self.privacy_backend_combo.addItem("LM Studio (127.0.0.1:1234)", LLM_BACKEND_LM_STUDIO)
+        self.privacy_backend_combo.addItem("Ollama (127.0.0.1:11434)", LLM_BACKEND_OLLAMA)
+        self.privacy_backend_combo.currentIndexChanged.connect(self._on_llm_backend_changed)
+        backend_row.addWidget(self.privacy_backend_combo, 1)
+        pc_l.addLayout(backend_row)
 
         lm_row = QHBoxLayout()
         lm_row.setSpacing(8)
@@ -435,6 +551,126 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # Navigation, State Sync & Events
     # ------------------------------------------------------------------
+    @staticmethod
+    def _build_rule_engine(*, demo_active: bool, db_path_text: str) -> CustomRuleEngine:
+        if demo_active:
+            return CustomRuleEngine(rules_path=None, demo_mode=True, load_existing=False)
+        cleaned = str(db_path_text or "").strip()
+        if cleaned:
+            return CustomRuleEngine(rules_path=Path(cleaned).parent / "custom_rules.json", demo_mode=False)
+        return CustomRuleEngine.load_default(demo_mode=False)
+
+    @property
+    def rule_engine(self) -> CustomRuleEngine:
+        return self._rule_engine
+
+    def _refresh_rules_table(self) -> None:
+        i18n = self._i18n
+        lang = i18n.language
+        rules = self._rule_engine.list_rules()
+        enabled_lbl = i18n.tr("rules.status_enabled")
+        disabled_lbl = i18n.tr("rules.status_disabled")
+
+        selected_id = self._selected_rule_id()
+        was_sorting = self.rules_table.isSortingEnabled()
+        self.rules_table.blockSignals(True)
+        self.rules_table.setUpdatesEnabled(False)
+        self.rules_table.setSortingEnabled(False)
+        try:
+            self.rules_table.setRowCount(len(rules))
+            for idx, r in enumerate(rules):
+                name_safe = sanitize_ui_text(f"{r.id} · {r.title}", max_len=140)
+                name_item = QTableWidgetItem(name_safe)
+                name_item.setData(Qt.ItemDataRole.UserRole, r.id)
+                tip = sanitize_ui_text(r.description or r.title, max_len=240)
+                name_item.setToolTip(plain_tooltip_text(tip))
+                self.rules_table.setItem(idx, 0, name_item)
+                self.rules_table.setItem(idx, 1, QTableWidgetItem(sanitize_ui_text(r.target, max_len=24)))
+                self.rules_table.setItem(idx, 2, QTableWidgetItem(risk_level_label_tr(r.severity, lang=lang)))
+                self.rules_table.setItem(idx, 3, QTableWidgetItem(sanitize_ui_text(r.mitre_technique or "—", max_len=20)))
+                self.rules_table.setItem(idx, 4, QTableWidgetItem(enabled_lbl if r.enabled else disabled_lbl))
+                if selected_id and r.id == selected_id:
+                    self.rules_table.selectRow(idx)
+        finally:
+            self.rules_table.setSortingEnabled(was_sorting)
+            self.rules_table.setUpdatesEnabled(True)
+            self.rules_table.blockSignals(False)
+
+    def _selected_rule_id(self) -> str:
+        row = self.rules_table.currentRow()
+        if row < 0:
+            return ""
+        item = self.rules_table.item(row, 0)
+        return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+
+    def toggle_selected_rule(self) -> bool:
+        rid = self._selected_rule_id()
+        if not rid:
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(self._i18n.tr("rules.select_first"))
+            return False
+        rule = self._rule_engine.get_rule(rid)
+        if rule is None:
+            return False
+        updated = self._rule_engine.set_rule_enabled(rid, not rule.enabled)
+        self._refresh_rules_table()
+        state_lbl = self._i18n.tr("rules.status_enabled" if updated.enabled else "rules.status_disabled")
+        self._rules_status_is_default = False
+        self.rules_status_label.setText(
+            sanitize_ui_text(
+                self._i18n.tr("rules.toggled_status", rule_id=updated.id, state=state_lbl),
+                max_len=200,
+            )
+        )
+        return True
+
+    def import_rules_from_path(self, file_path: str | Path) -> tuple[bool, str]:
+        try:
+            count, warnings = self._rule_engine.import_json_file(file_path)
+            self._refresh_rules_table()
+            msg = self._i18n.tr("rules.import_ok", count=count, skipped=len(warnings))
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(msg, max_len=220))
+            return True, msg
+        except RuleValidationError as exc:
+            err = self._i18n.tr("rules.import_error", error=str(exc))
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(err, max_len=220))
+            return False, err
+
+    def export_rules_to_path(self, file_path: str | Path) -> tuple[bool, str]:
+        try:
+            count = self._rule_engine.export_json_file(file_path)
+            msg = self._i18n.tr("rules.export_ok", count=count)
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(msg, max_len=220))
+            return True, msg
+        except Exception as exc:
+            err = self._i18n.tr("rules.export_error", error=str(exc))
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(err, max_len=220))
+            return False, err
+
+    def _browse_import_rules(self) -> None:
+        picked, _ = QFileDialog.getOpenFileName(
+            self,
+            self._i18n.tr("rules.import_dialog_title"),
+            "",
+            "JSON (*.json)",
+        )
+        if picked:
+            self.import_rules_from_path(picked)
+
+    def _browse_export_rules(self) -> None:
+        picked, _ = QFileDialog.getSaveFileName(
+            self,
+            self._i18n.tr("rules.export_dialog_title"),
+            "kalkan_custom_rules.json",
+            "JSON (*.json)",
+        )
+        if picked:
+            self.export_rules_to_path(picked)
+
     def select_category(self, index: int) -> None:
         if 0 <= index < self.category_list.count():
             self.category_list.setCurrentRow(index)
@@ -473,6 +709,18 @@ class SettingsDialog(QDialog):
         self._sentinel_config = cfg
         self.sentinel_config_changed.emit(cfg)
 
+    def _on_llm_backend_changed(self, idx: int) -> None:
+        backend = str(self.privacy_backend_combo.itemData(idx) or LLM_BACKEND_LM_STUDIO)
+        self._llm_backend = backend
+        self._lm_endpoint = OLLAMA_DEFAULT_URL if backend == LLM_BACKEND_OLLAMA else LM_STUDIO_DEFAULT_URL
+        self.privacy_lm_edit.setText(sanitize_ui_text(self._lm_endpoint, max_len=160))
+        if not self._demo_active and self._settings_repo is not None:
+            try:
+                self._settings_repo.set(LLM_BACKEND_SETTINGS_KEY, backend)
+            except Exception:
+                pass
+        self.llm_backend_selected.emit(backend)
+
     def _on_language_combo_changed(self, idx: int) -> None:
         lang = str(self.language_combo.itemData(idx) or "tr")
         self.language_selected.emit(lang)
@@ -492,8 +740,10 @@ class SettingsDialog(QDialog):
         demo_active: bool | None = None,
         sentinel_config: SentinelConfig | None = None,
         sentinel_status: str | None = None,
+        llm_backend: str | None = None,
         lm_endpoint: str | None = None,
         db_path_text: str | None = None,
+        rule_engine: CustomRuleEngine | None = None,
     ) -> None:
         """Synchronize controls to live controller state without emitting feedback loops."""
         if language is not None:
@@ -516,7 +766,14 @@ class SettingsDialog(QDialog):
                 self.theme_combo.blockSignals(False)
 
         if demo_active is not None:
+            changed = bool(demo_active) != self._demo_active
             self._demo_active = bool(demo_active)
+            if changed and not self._external_rule_engine:
+                self._rule_engine = self._build_rule_engine(
+                    demo_active=self._demo_active,
+                    db_path_text=self._db_path_text,
+                )
+                self._refresh_rules_table()
             self._refresh_demo_controls()
 
         if sentinel_config is not None:
@@ -550,13 +807,38 @@ class SettingsDialog(QDialog):
             self._sentinel_status = sentinel_status
             self._refresh_sentinel_status()
 
+        if llm_backend is not None:
+            norm = str(llm_backend).strip().lower()
+            if norm in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA}:
+                self._llm_backend = norm
+                self.privacy_backend_combo.blockSignals(True)
+                try:
+                    idx = self.privacy_backend_combo.findData(norm)
+                    if idx >= 0:
+                        self.privacy_backend_combo.setCurrentIndex(idx)
+                finally:
+                    self.privacy_backend_combo.blockSignals(False)
+
         if lm_endpoint is not None:
             self._lm_endpoint = str(lm_endpoint)
             self.privacy_lm_edit.setText(sanitize_ui_text(self._lm_endpoint, max_len=160))
 
+        if rule_engine is not None:
+            self._rule_engine = rule_engine
+            self._external_rule_engine = True
+            self._refresh_rules_table()
+
         if db_path_text is not None:
-            self._db_path_text = str(db_path_text)
+            new_db = str(db_path_text)
+            changed_db = new_db != self._db_path_text
+            self._db_path_text = new_db
             self.db_path_edit.setText(sanitize_ui_text(self._db_path_text, max_len=240))
+            if changed_db and not self._external_rule_engine:
+                self._rule_engine = self._build_rule_engine(
+                    demo_active=self._demo_active,
+                    db_path_text=self._db_path_text,
+                )
+                self._refresh_rules_table()
 
     def _refresh_sentinel_status(self) -> None:
         key_map = {
@@ -655,8 +937,36 @@ class SettingsDialog(QDialog):
         finally:
             self.sentinel_interval_combo.blockSignals(False)
 
+        # Cat 1b: Custom Detection Rules (Sigma-Lite)
+        self.rules_section_label.setText(i18n.tr("rules.section_title"))
+        self.rules_subtitle_label.setText(i18n.tr("rules.subtitle"))
+        self.rules_table.setHorizontalHeaderLabels([
+            i18n.tr("rules.col_rule"),
+            i18n.tr("rules.col_target"),
+            i18n.tr("rules.col_severity"),
+            i18n.tr("rules.col_mitre"),
+            i18n.tr("rules.col_status"),
+        ])
+        self.rules_toggle_button.setText(escape_qt_mnemonic(i18n.tr("rules.btn_toggle")))
+        self.rules_import_button.setText(escape_qt_mnemonic(i18n.tr("rules.btn_import")))
+        self.rules_export_button.setText(escape_qt_mnemonic(i18n.tr("rules.btn_export")))
+        if self._rules_status_is_default:
+            self.rules_status_label.setText(i18n.tr("rules.status_ready"))
+        self._refresh_rules_table()
+
         # Cat 2: Local AI & Privacy
         self.privacy_section_label.setText(i18n.tr("settings.privacy_section"))
+        self.privacy_backend_label.setText(i18n.tr("settings.privacy_backend_label"))
+        self.privacy_backend_combo.blockSignals(True)
+        try:
+            lm_idx = self.privacy_backend_combo.findData(LLM_BACKEND_LM_STUDIO)
+            ol_idx = self.privacy_backend_combo.findData(LLM_BACKEND_OLLAMA)
+            if lm_idx >= 0:
+                self.privacy_backend_combo.setItemText(lm_idx, i18n.tr("settings.privacy_backend_lm_studio"))
+            if ol_idx >= 0:
+                self.privacy_backend_combo.setItemText(ol_idx, i18n.tr("settings.privacy_backend_ollama"))
+        finally:
+            self.privacy_backend_combo.blockSignals(False)
         self.privacy_lm_label.setText(i18n.tr("settings.privacy_lm_label"))
         for idx, b in enumerate(self.privacy_bullets, start=1):
             b.setText(i18n.tr(f"settings.privacy_bullet_{idx}"))
@@ -681,6 +991,8 @@ class SettingsDialog(QDialog):
         self._tokens = tokens
         self.appearance_card.apply_theme(tokens)
         self.sentinel_card.apply_theme(tokens)
+        self.rules_card.apply_theme(tokens)
+        self.rules_table.apply_theme(tokens)
         self.privacy_card.apply_theme(tokens)
         self.demo_card.apply_theme(tokens)
         self.data_card.apply_theme(tokens)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -23,33 +24,40 @@ from kalkan_ai.ai.response_validator import (
     VulnerabilitySummary,
     validate_chat_content,
 )
+from kalkan_ai.core.config import (
+    LLM_BACKEND_LM_STUDIO,
+    LLM_BACKEND_OLLAMA,
+    LM_STUDIO_DEFAULT_URL,
+    OLLAMA_DEFAULT_URL,
+)
 from kalkan_ai.core.exceptions import LLMConnectionError, LLMSchemaError, LocalLLMOfflineError
+
+VALID_LLM_BACKENDS: frozenset[str] = frozenset({LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA})
 
 
 def _ensure_local_lm_studio_url(base_url: str) -> str:
-    """Reject public cloud LLM API endpoints so sensitive payloads can never leave local/private network."""
+    """Reject all non-loopback LLM endpoints so sensitive payloads can NEVER leave this machine."""
     cleaned = base_url.strip().rstrip("/")
     parsed = urlsplit(cleaned)
     host = (parsed.hostname or "").strip().lower()
     if parsed.scheme not in {"http", "https"} or not host:
-        raise ValueError(f"Geçersiz yerel LM Studio adresi: {base_url}")
+        raise ValueError(f"Geçersiz yerel LLM adresi: {base_url}")
     if host in {"localhost", "127.0.0.1", "::1"}:
         return cleaned
     try:
         ip_obj = ipaddress.ip_address(host)
-        if ip_obj.is_loopback or ip_obj.is_private:
+        if ip_obj.is_loopback:
             return cleaned
     except ValueError:
-        if host.endswith(".local"):
-            return cleaned
+        pass
     raise ValueError(
-        f"Gizlilik kuralı gereği harici LLM API adresine izin verilmez ({host}). "
-        "Yalnızca yerel LM Studio sunucusu (ör. http://127.0.0.1:1234/v1) kullanılabilir."
+        f"Gizlilik kuralı gereği harici LLM adresine izin verilmez ({host} reddedildi). "
+        "Yalnızca yerel loopback adresleri (127.0.0.1, localhost, ::1 — LM Studio / Ollama) kullanılabilir."
     )
 
 
 class LocalLMStudioClient:
-    """Manages local LM Studio inference (native /api/v1/chat + OpenAI-compatible /v1 fallback)."""
+    """Manages strictly local LLM inference for LM Studio and Ollama (zero cloud fallback)."""
 
     API_KEY = "lm-studio"
     DEFAULT_MODEL = "qwen/qwen3.5-9b"
@@ -59,20 +67,31 @@ class LocalLMStudioClient:
         *,
         base_url: str | None = None,
         model: str | None = None,
+        backend: str = LLM_BACKEND_LM_STUDIO,
         llm_timeout: int = 60,
         http_provider: Callable[[], requests.Session] | None = None,
         openai_client: OpenAI | None = None,
     ):
-        raw_url = base_url or os.getenv("LM_STUDIO_BASE_URL", "http://127.0.0.1:1234/v1")
+        norm_backend = str(backend or LLM_BACKEND_LM_STUDIO).strip().lower()
+        if norm_backend not in VALID_LLM_BACKENDS:
+            raise ValueError(f"Desteklenmeyen yerel LLM backend: {backend!r} (lm_studio veya ollama olmalı)")
+        self.backend = norm_backend
+        if base_url:
+            raw_url = base_url
+        elif self.backend == LLM_BACKEND_OLLAMA:
+            raw_url = os.getenv("OLLAMA_BASE_URL", OLLAMA_DEFAULT_URL)
+        else:
+            raw_url = os.getenv("LM_STUDIO_BASE_URL", LM_STUDIO_DEFAULT_URL)
         self.base_url = _ensure_local_lm_studio_url(raw_url)
         self.model = model or self.DEFAULT_MODEL
         self.llm_timeout = int(llm_timeout)
         self.connection_error = ""
         self._http_provider = http_provider
         self._default_http: requests.Session | None = None
+        api_key = "ollama" if self.backend == LLM_BACKEND_OLLAMA else self.API_KEY
         self.openai_client = openai_client or OpenAI(
             base_url=self.base_url,
-            api_key=self.API_KEY,
+            api_key=api_key,
             timeout=self.llm_timeout,
             max_retries=0,
         )
@@ -87,12 +106,28 @@ class LocalLMStudioClient:
         return self._default_http
 
     def connection_status(self) -> tuple[bool, str]:
-        """Check local LM Studio readiness and return (online, active_model)."""
+        """Check local LM Studio or Ollama readiness and return (online, active_model)."""
         try:
             response = self.http.get(f"{self.base_url}/models", timeout=2)
             response.raise_for_status()
             models = response.json().get("data", [])
-            ids = [m.get("id", "") for m in models]
+            ids = [str(m.get("id", "")) for m in models if isinstance(m, dict) and m.get("id")]
+            if ids or self.backend != LLM_BACKEND_OLLAMA:
+                selected = self.model if self.model in ids else (ids[0] if ids else self.model)
+                self.connection_error = ""
+                return True, selected
+        except (requests.RequestException, ValueError) as exc:
+            if self.backend != LLM_BACKEND_OLLAMA:
+                self.connection_error = f"{type(exc).__name__}: {exc}"
+                return False, self.model
+
+        # Ollama fallback model discovery via /api/tags
+        tags_url = self.base_url.rsplit("/v1", 1)[0] + "/api/tags"
+        try:
+            response = self.http.get(tags_url, timeout=2)
+            response.raise_for_status()
+            models = response.json().get("models", [])
+            ids = [str(m.get("name", "")) for m in models if isinstance(m, dict) and m.get("name")]
             selected = self.model if self.model in ids else (ids[0] if ids else self.model)
             self.connection_error = ""
             return True, selected
@@ -101,7 +136,9 @@ class LocalLMStudioClient:
             return False, self.model
 
     def _raw_chat(self, prompt: str, system_prompt: str) -> tuple[str, str]:
-        """Send a single inference request to local LM Studio (native REST, falling back to /v1 on 404/405)."""
+        """Send a single inference request to local Ollama (/v1) or LM Studio (native + /v1 fallback)."""
+        if self.backend == LLM_BACKEND_OLLAMA:
+            return self._raw_chat_openai(prompt, system_prompt)
         native_url = self.base_url.rsplit("/v1", 1)[0] + "/api/v1/chat"
         try:
             response = self.http.post(
@@ -150,32 +187,105 @@ class LocalLMStudioClient:
 
     def _raw_chat_openai(self, prompt: str, system_prompt: str) -> tuple[str, str]:
         try:
-            response = self.openai_client.chat.completions.create(
-                model=self.model,
-                messages=[
+            kwargs: dict[str, Any] = {
+                "model": self.model,
+                "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.1,
-                max_tokens=700,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-            )
+                "temperature": 0.1,
+                "max_tokens": 700,
+            }
+            if self.backend == LLM_BACKEND_LM_STUDIO:
+                kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+            response = self.openai_client.chat.completions.create(**kwargs)
             choice = response.choices[0]
             return choice.message.content or "", str(choice.finish_reason or "stop")
         except APIConnectionError as exc:
             raise LocalLLMOfflineError(
-                f"Yerel LM Studio sunucusuna ({self.base_url}) ulaşılamadı. "
-                "LM Studio'da Local Server'ın açık ve modelin yüklü olduğunu kontrol edin."
+                f"Yerel {self.backend} sunucusuna ({self.base_url}) ulaşılamadı. "
+                "Yerel sunucunun açık ve modelin yüklü olduğunu kontrol edin."
             ) from exc
         except APITimeoutError as exc:
             raise LLMConnectionError(
                 f"Yerel model {self.llm_timeout} saniye içinde yanıt vermedi. "
-                "LM Studio'da modelin hazır olduğunu ve bilgisayarın yükünü kontrol edip yeniden deneyin."
+                "Modelin hazır olduğunu ve bilgisayarın yükünü kontrol edip yeniden deneyin."
             ) from exc
         except (APIStatusError, OpenAIError) as exc:
-            raise LLMConnectionError(f"LM Studio yerel sohbet API hatası: {exc}") from exc
+            raise LLMConnectionError(f"Yerel sohbet API hatası: {exc}") from exc
         except (IndexError, AttributeError, TypeError) as exc:
-            raise LLMSchemaError(f"LM Studio yanıtı beklenen yapıda değil: {exc}") from exc
+            raise LLMSchemaError(f"Yerel model yanıtı beklenen yapıda değil: {exc}") from exc
+
+    def stream_chat(
+        self,
+        prompt: str,
+        *,
+        system_prompt: str = SOC_SYSTEM_PROMPT,
+        on_token: Callable[[str], None] | None = None,
+    ) -> tuple[str, str]:
+        """Stream SSE tokens from `/v1/chat/completions`, silently falling back to non-streaming on failure."""
+        url = f"{self.base_url}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.1,
+            "max_tokens": 700,
+            "stream": True,
+        }
+        try:
+            response = self.http.post(url, json=payload, timeout=self.llm_timeout, stream=True)
+            if response.status_code in {400, 404, 405, 501}:
+                raise RuntimeError(f"Streaming unsupported (HTTP {response.status_code})")
+            response.raise_for_status()
+            chunks: list[str] = []
+            finish_reason = "stop"
+            for raw_line in response.iter_lines(decode_unicode=True):
+                if not raw_line:
+                    continue
+                line = raw_line.strip() if isinstance(raw_line, str) else raw_line.decode("utf-8", errors="ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data_str)
+                except ValueError:
+                    continue
+                choices = event.get("choices") or []
+                if not choices or not isinstance(choices[0], dict):
+                    continue
+                delta = choices[0].get("delta") or {}
+                token = str(delta.get("content") or "")
+                if token:
+                    chunks.append(token)
+                    if on_token is not None:
+                        try:
+                            on_token(token)
+                        except Exception:
+                            pass
+                if choices[0].get("finish_reason"):
+                    finish_reason = str(choices[0]["finish_reason"])
+            full_text = "".join(chunks)
+            if not full_text.strip():
+                raise RuntimeError("Empty SSE stream")
+            return full_text, finish_reason
+        except requests.ConnectionError as exc:
+            raise LocalLLMOfflineError(
+                f"Yerel {self.backend} sunucusuna ({self.base_url}) ulaşılamadı."
+            ) from exc
+        except Exception:
+            # Silent fallback to standard non-streaming inference
+            content, finish_reason = self._raw_chat(prompt, system_prompt)
+            if on_token is not None and content:
+                try:
+                    on_token(content)
+                except Exception:
+                    pass
+            return content, finish_reason
 
     def chat_json(
         self,
@@ -184,13 +294,17 @@ class LocalLMStudioClient:
         *,
         system_prompt: str = SOC_SYSTEM_PROMPT,
         max_repair_retries: int = 1,
+        on_token: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Request schema-validated JSON from local LM Studio with at most 1 format-only repair retry.
+        """Request schema-validated JSON from local LM Studio / Ollama with at most 1 format-only repair retry.
 
         Connection/timeout errors (`LLMConnectionError`) are NEVER retried.
         """
         bounded_retries = max(0, min(1, int(max_repair_retries)))
-        content, finish_reason = self._raw_chat(prompt, system_prompt)
+        if on_token is not None:
+            content, finish_reason = self.stream_chat(prompt, system_prompt=system_prompt, on_token=on_token)
+        else:
+            content, finish_reason = self._raw_chat(prompt, system_prompt)
         try:
             return validate_chat_content(content, finish_reason, schema)
         except LLMSchemaError as first_err:

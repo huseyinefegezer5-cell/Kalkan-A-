@@ -38,6 +38,7 @@ from kalkan_ai.engines.phishing_engine import PhishingEngine
 from kalkan_ai.engines.risk_scoring import RiskScoringEngine
 from kalkan_ai.incidents.correlation_engine import CorrelationEngine, CorrelationSummary
 from kalkan_ai.incidents.incident_manager import IncidentDecision, IncidentManager
+from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine
 from kalkan_ai.services.notification_service import NotificationPayload, NotificationService
 
 _STRICT_EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$")
@@ -154,6 +155,7 @@ class AnalysisService:
         llm_client: LocalLMStudioClient | None = None,
         incident_manager: IncidentManager | None = None,
         notification_service: NotificationService | None = None,
+        custom_rule_engine: CustomRuleEngine | None = None,
     ):
         self.analysis_repo = analysis_repo
         self.incident_repo = incident_repo
@@ -164,6 +166,7 @@ class AnalysisService:
         self.phishing_engine = phishing_engine or PhishingEngine(risk_engine=self.risk_engine)
         self.ioc_engine = ioc_engine or self.phishing_engine.ioc_engine
         self.llm_client = llm_client
+        self.custom_rule_engine = custom_rule_engine
         self.correlation_engine = CorrelationEngine(incident_repo)
         self.incident_manager = incident_manager or IncidentManager(
             incident_repo=incident_repo,
@@ -487,7 +490,7 @@ class AnalysisService:
                 "subject": subject,
             }
 
-        return self._run_analysis_core(
+        outcome = self._run_analysis_core(
             content,
             source_type="imap",
             source_label=source_label,
@@ -496,6 +499,31 @@ class AnalysisService:
             actor=actor,
             email_scan_meta=email_scan_meta,
         )
+        # PAKET 4B: Evaluate Sigma-Lite `email` rules read-only (upward-only enrichment, never lowers score)
+        if outcome is not None and self.custom_rule_engine is not None:
+            hits = self.custom_rule_engine.evaluate(f"{subject}\n{content}", target="email")
+            if hits:
+                rank = {"SAFE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+                score_floor = {"LOW": 20, "MEDIUM": 45, "HIGH": 75, "CRITICAL": 92}
+                cur_lvl = str(outcome.result.get("risk_level") or "SAFE").upper()
+                cur_score = int(outcome.result.get("risk_skoru") or 0)
+                tactics = list(outcome.result.get("tespit_edilen_taktikler") or [])
+                for h in hits:
+                    tag = f"Sigma-Lite [{h.rule_id}]: {h.title}"
+                    if tag not in tactics:
+                        tactics.append(tag)
+                    if rank.get(h.severity, 0) > rank.get(cur_lvl, 0):
+                        cur_lvl = h.severity
+                    cur_score = max(cur_score, score_floor.get(h.severity, 0))
+                outcome.result["tespit_edilen_taktikler"] = tactics
+                outcome.result["sigma_lite_matches"] = [h.to_dict() for h in hits]
+                outcome.result["risk_skoru"] = max(int(outcome.result.get("risk_skoru") or 0), cur_score)
+                outcome.result["risk_level"] = cur_lvl
+                if cur_lvl in {"HIGH", "CRITICAL"}:
+                    outcome.result["durum"] = "TEHLIKELI"
+                elif cur_lvl == "MEDIUM" and str(outcome.result.get("durum") or "").upper() == "GUVENLI":
+                    outcome.result["durum"] = "SUPHELI"
+        return outcome
 
 
 __all__ = [

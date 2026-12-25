@@ -548,6 +548,23 @@ class EndpointPage(QWidget):
         self.evlog_high_badge.setTextFormat(Qt.TextFormat.PlainText)
         self.evlog_high_badge.setProperty("role", "caption")
         row2.addWidget(self.evlog_high_badge)
+
+        self.evlog_sysmon_badge = QLabel("Sysmon: 0")
+        self.evlog_sysmon_badge.setTextFormat(Qt.TextFormat.PlainText)
+        self.evlog_sysmon_badge.setProperty("role", "caption")
+        self.evlog_sysmon_badge.hide()
+        row2.addWidget(self.evlog_sysmon_badge)
+
+        self.evlog_obf_badge = QLabel("Gizlenmiş PS: 0")
+        self.evlog_obf_badge.setTextFormat(Qt.TextFormat.PlainText)
+        self.evlog_obf_badge.setProperty("role", "caption")
+        row2.addWidget(self.evlog_obf_badge)
+
+        self.evlog_rules_badge = QLabel("Sigma-Lite: 0")
+        self.evlog_rules_badge.setTextFormat(Qt.TextFormat.PlainText)
+        self.evlog_rules_badge.setProperty("role", "caption")
+        self.evlog_rules_badge.hide()
+        row2.addWidget(self.evlog_rules_badge)
         row2.addStretch(1)
         ec_l.addLayout(row2)
 
@@ -640,7 +657,7 @@ class EndpointPage(QWidget):
         )
         self.evlog_table.setMinimumHeight(240)
         self.evlog_table.setColumnWidth(0, 140)
-        self.evlog_table.setColumnWidth(1, 90)
+        self.evlog_table.setColumnWidth(1, 115)
         self.evlog_table.setColumnWidth(2, 72)
         self.evlog_table.setColumnWidth(3, 85)
         self.evlog_table.setColumnWidth(4, 155)
@@ -777,6 +794,11 @@ class EndpointPage(QWidget):
             self.evlog_ps_badge.setText(self._tr("event_log.badge_powershell", "PowerShell: {count}", count=0))
             self.evlog_sec_badge.setText(self._tr("event_log.badge_security", "Security: {count}", count=0))
             self.evlog_high_badge.setText(self._tr("event_log.badge_high_risk", "Yüksek Risk: {count}", count=0))
+            self.evlog_sysmon_badge.setText(self._tr("event_log.badge_sysmon", "Sysmon: {count}", count=0))
+            self.evlog_sysmon_badge.hide()
+            self.evlog_obf_badge.setText(self._tr("event_log.badge_obfuscated_ps", "Gizlenmiş PS: {count}", count=0))
+            self.evlog_rules_badge.setText(self._tr("event_log.badge_rules", "Sigma-Lite: {count}", count=0))
+            self.evlog_rules_badge.hide()
             self.evlog_perm_banner.hide()
             return
 
@@ -790,6 +812,20 @@ class EndpointPage(QWidget):
         self.evlog_high_badge.setText(
             self._tr("event_log.badge_high_risk", "Yüksek Risk: {count}", count=report.high_risk_count)
         )
+        self.evlog_sysmon_badge.setText(
+            self._tr("event_log.badge_sysmon", "Sysmon: {count}", count=c_by_ch.get("Sysmon", 0))
+        )
+        self.evlog_sysmon_badge.setVisible(bool(getattr(report, "sysmon_available", False)))
+        self.evlog_obf_badge.setText(
+            self._tr(
+                "event_log.badge_obfuscated_ps",
+                "Gizlenmiş PS: {count}",
+                count=int(getattr(report, "obfuscated_ps_count", 0) or 0),
+            )
+        )
+        rules_cnt = int(getattr(report, "custom_rule_matches_count", 0) or 0)
+        self.evlog_rules_badge.setText(self._tr("event_log.badge_rules", "Sigma-Lite: {count}", count=rules_cnt))
+        self.evlog_rules_badge.setVisible(rules_cnt > 0)
 
         self.evlog_perm_label.setText(
             self._tr(
@@ -823,8 +859,27 @@ class EndpointPage(QWidget):
                 ch_safe = sanitize_ui_text(ev.channel, max_len=24) or "—"
                 sev_lbl = risk_level_label_tr(ev.severity, lang=lang)
                 prov_safe = sanitize_ui_text(ev.provider, max_len=80) or "—"
-                summary_raw = f"{ev.risk_reason} · {ev.message_preview}" if ev.risk_reason else ev.message_preview
-                summary_safe = sanitize_ui_text(summary_raw, max_len=260) or "—"
+                decoded_raw = str(getattr(ev, "decoded_preview", "") or "").strip()
+                if decoded_raw:
+                    decoded_prefix = self._tr("event_log.decoded_prefix", "Çözülen")
+                    decoded_safe = sanitize_ui_text(decoded_raw, max_len=240)
+                    base_part = sanitize_ui_text(ev.risk_reason or ev.message_preview, max_len=140)
+                    summary_safe = f"{base_part} · [{decoded_prefix}] {decoded_safe}" if base_part else f"[{decoded_prefix}] {decoded_safe}"
+                else:
+                    summary_raw = f"{ev.risk_reason} · {ev.message_preview}" if ev.risk_reason else ev.message_preview
+                    summary_safe = sanitize_ui_text(summary_raw, max_len=260) or "—"
+                matched_rules = tuple(getattr(ev, "matched_rules", ()) or ())
+                if matched_rules:
+                    rule_prefix = self._tr("event_log.rule_prefix", "Kural")
+                    r_tags = ", ".join(
+                        f"{m.get('rule_id', '')} ({m.get('mitre_technique')})"
+                        if m.get("mitre_technique")
+                        else str(m.get("rule_id", ""))
+                        for m in matched_rules[:3]
+                        if isinstance(m, dict) and m.get("rule_id")
+                    )
+                    if r_tags and r_tags not in summary_safe:
+                        summary_safe = f"[{rule_prefix}: {sanitize_ui_text(r_tags, max_len=100)}] {summary_safe}"
 
                 self.evlog_table.setItem(idx, 0, QTableWidgetItem(ts_safe))
                 self.evlog_table.setItem(idx, 1, QTableWidgetItem(ch_safe))

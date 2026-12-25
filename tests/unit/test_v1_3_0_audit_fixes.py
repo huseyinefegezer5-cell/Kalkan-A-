@@ -17,7 +17,7 @@ from kalkan_ai.core.config import AppConfig
 from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.endpoint.event_log_summarizer import EventLogLlmSummary, EventLogSummaryReport
 from kalkan_ai.endpoint.system_inventory import CollectionStatus
-from kalkan_ai.ui.desktop.main_window import KalkanWindow
+from kalkan_ai.ui.desktop.main_window import APP_VERSION, KalkanWindow
 from kalkan_ai.ui.desktop.pages.cve_page import CveIntelPage
 from kalkan_ai.ui.desktop.pages.endpoint_page import EndpointPage
 from kalkan_ai.ui.desktop.theme.stylesheet import build_stylesheet
@@ -61,7 +61,7 @@ class TestV130AuditFixes(unittest.TestCase):
         cls.app = _get_app()
 
     def test_root_package_version_is_1_3_0(self) -> None:
-        self.assertEqual(kalkan_ai.__version__, "1.3.0")
+        self.assertEqual(kalkan_ai.__version__, APP_VERSION)
 
     def test_cve_page_initial_tab_escapes_ampersand_mnemonic(self) -> None:
         page = CveIntelPage()

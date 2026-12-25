@@ -130,6 +130,13 @@ ALLOWED_READONLY_PS_COMMANDS: dict[str, str] = {
         "@{Name='Message';Expression={if($_.Message){$_.Message.Substring(0,[Math]::Min($_.Message.Length,400))}else{''}}} "
         "| ConvertTo-Json -Compress"
     ),
+    "eventlog_sysmon_24h": (
+        "Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; StartTime=(Get-Date).AddHours(-24); Id=1,3,22} "
+        "-MaxEvents 100 | Select-Object @{Name='TimeCreated';Expression={$_.TimeCreated.ToUniversalTime().ToString('o')}},"
+        "Id,LevelDisplayName,ProviderName,"
+        "@{Name='Message';Expression={if($_.Message){$_.Message.Substring(0,[Math]::Min($_.Message.Length,1200))}else{''}}} "
+        "| ConvertTo-Json -Compress"
+    ),
 }
 
 
