@@ -72,8 +72,9 @@ class EmailScanPage(QWidget):
         self.provider_row_label = QLabel("Sağlayıcı:")
         self.imap_provider = QComboBox()
         self.imap_provider.setMinimumHeight(40)
-        self.imap_provider.addItems(list(PROVIDER_PRESETS.keys()))
-        self.imap_provider.currentTextChanged.connect(self._on_provider_changed)
+        for preset_name in PROVIDER_PRESETS.keys():
+            self.imap_provider.addItem(preset_name, preset_name)
+        self.imap_provider.currentIndexChanged.connect(self._on_provider_index_changed)
         form.addRow(self.provider_row_label, self.imap_provider)
 
         host_row = QHBoxLayout()
@@ -201,8 +202,13 @@ class EmailScanPage(QWidget):
         oc_l.addWidget(self.scan_output, 1)
         root.addWidget(self.output_card, 1)
 
+    def _on_provider_index_changed(self, idx: int) -> None:
+        canon = str(self.imap_provider.itemData(idx) or self.imap_provider.itemText(idx))
+        self._on_provider_changed(canon)
+
     def _on_provider_changed(self, name: str) -> None:
-        host, port = PROVIDER_PRESETS.get(name, ("", 993))
+        canon = str(self.imap_provider.currentData() or name)
+        host, port = PROVIDER_PRESETS.get(canon, PROVIDER_PRESETS.get(name, ("", 993)))
         if host:
             self.imap_host.setText(host)
         self.imap_port.setValue(port)
@@ -236,6 +242,19 @@ class EmailScanPage(QWidget):
         self.title_label.setText(i18n.tr("email.title"))
         self.info_label.setText(i18n.tr("email.info_strip"))
         self.provider_row_label.setText(i18n.tr("email.label_provider"))
+        provider_key_map = {
+            "Gmail (Uygulama Şifresi)": "email.provider_gmail",
+            "Özel IMAP Sunucusu": "email.provider_custom",
+        }
+        self.imap_provider.blockSignals(True)
+        try:
+            for idx in range(self.imap_provider.count()):
+                canon = str(self.imap_provider.itemData(idx) or self.imap_provider.itemText(idx))
+                loc_key = provider_key_map.get(canon)
+                if loc_key:
+                    self.imap_provider.setItemText(idx, i18n.tr(loc_key))
+        finally:
+            self.imap_provider.blockSignals(False)
         self.server_row_label.setText(i18n.tr("email.label_server"))
         self.port_label.setText(i18n.tr("email.label_port"))
         self.account_row_label.setText(i18n.tr("email.label_account"))

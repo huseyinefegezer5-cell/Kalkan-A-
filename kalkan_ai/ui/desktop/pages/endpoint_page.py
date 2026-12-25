@@ -43,6 +43,14 @@ _STATUS_TR: dict[str, str] = {
     "error": "Hata",
 }
 
+_STATUS_EN: dict[str, str] = {
+    "collected": "Collected",
+    "permission_denied": "Permission Required",
+    "not_supported": "Not Supported",
+    "unavailable": "Unavailable",
+    "error": "Error",
+}
+
 _SECTION_LABELS: dict[str, str] = {
     "os_info": "Windows Sürümü ve Build",
     "computer_name": "Bilgisayar Adı",
@@ -55,6 +63,20 @@ _SECTION_LABELS: dict[str, str] = {
     "defender": "Windows Defender",
     "firewall": "Windows Güvenlik Duvarı",
     "windows_update": "Windows Güncelleme",
+}
+
+_SECTION_LABELS_EN: dict[str, str] = {
+    "os_info": "Windows Version & Build",
+    "computer_name": "Computer Name",
+    "cpu_info": "Processor",
+    "memory_info": "RAM Capacity",
+    "disks": "Local Disks",
+    "network_adapters": "Network Adapters",
+    "running_processes": "Running Processes",
+    "installed_software": "Installed Software (Registry)",
+    "defender": "Windows Defender",
+    "firewall": "Windows Firewall",
+    "windows_update": "Windows Update",
 }
 
 
@@ -91,10 +113,11 @@ class EndpointPage(QWidget):
         self._build_net_hunter_tab()
         self.workspace_tabs.addTab(self.net_hunter_scroll, escape_qt_mnemonic("Canlı Bağlantı & Süreç Avcısı"))
 
+        self.evlog_tab_root = QWidget()
         self.evlog_scroll = QScrollArea()
         self.evlog_scroll.setWidgetResizable(True)
         self._build_event_log_tab()
-        self.workspace_tabs.addTab(self.evlog_scroll, escape_qt_mnemonic("Son 24 Saat Olay Günlüğü"))
+        self.workspace_tabs.addTab(self.evlog_tab_root, escape_qt_mnemonic("Son 24 Saat Olay Günlüğü"))
         outer.addWidget(self.workspace_tabs, 1)
 
         container = QWidget()
@@ -453,16 +476,20 @@ class EndpointPage(QWidget):
     # PAKET 3F: Windows Event Log "Last 24 Hours" Summarizer Tab
     # ------------------------------------------------------------------
     def _build_event_log_tab(self) -> None:
-        ev_container = QWidget()
-        self.evlog_scroll.setWidget(ev_container)
-        root = QVBoxLayout(ev_container)
-        root.setContentsMargins(24, 12, 24, 24)
-        root.setSpacing(12)
+        tab_layout = QVBoxLayout(self.evlog_tab_root)
+        tab_layout.setContentsMargins(0, 0, 0, 0)
+        tab_layout.setSpacing(0)
+
+        # Fixed top header + controls card (stays pinned above scroll area so buttons are never clipped)
+        header_widget = QWidget()
+        header_layout = QVBoxLayout(header_widget)
+        header_layout.setContentsMargins(24, 12, 24, 8)
+        header_layout.setSpacing(10)
 
         self.evlog_title_label = QLabel("Windows Olay Günlüğü — Son 24 Saat Özeti")
         self.evlog_title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.evlog_title_label.setProperty("role", "page-title")
-        root.addWidget(self.evlog_title_label)
+        header_layout.addWidget(self.evlog_title_label)
 
         self.evlog_subtitle_label = QLabel(
             "Son 24 saatteki kritik System (7045/7040/104), PowerShell (4104) ve Security (4625/4720/1102) olaylarını salt okunur özetleyin."
@@ -470,10 +497,11 @@ class EndpointPage(QWidget):
         self.evlog_subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
         self.evlog_subtitle_label.setProperty("role", "subtitle")
         self.evlog_subtitle_label.setWordWrap(True)
-        root.addWidget(self.evlog_subtitle_label)
+        header_layout.addWidget(self.evlog_subtitle_label)
 
-        # Control card (2 balanced rows — responsive at ~1000-1100px)
+        # Control card (2 balanced rows — fixed vertical size policy prevents vertical squeezing)
         self.evlog_controls_card = GlassCard(elevated=True)
+        self.evlog_controls_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         ec_l = QVBoxLayout(self.evlog_controls_card)
         ec_l.setContentsMargins(16, 12, 16, 12)
         ec_l.setSpacing(10)
@@ -484,6 +512,7 @@ class EndpointPage(QWidget):
         self.evlog_scan_button.setProperty("variant", "primary")
         self.evlog_scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.evlog_scan_button.setIconSize(QSize(15, 15))
+        self.evlog_scan_button.setFixedHeight(40)
         self.evlog_scan_button.clicked.connect(self.event_log_scan_requested.emit)
         row1.addWidget(self.evlog_scan_button)
 
@@ -491,6 +520,7 @@ class EndpointPage(QWidget):
         self.evlog_llm_button.setProperty("variant", "secondary")
         self.evlog_llm_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.evlog_llm_button.setIconSize(QSize(15, 15))
+        self.evlog_llm_button.setFixedHeight(40)
         self.evlog_llm_button.setEnabled(False)
         self.evlog_llm_button.clicked.connect(self._emit_event_log_llm_request)
         row1.addWidget(self.evlog_llm_button)
@@ -532,9 +562,20 @@ class EndpointPage(QWidget):
         self.evlog_status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.evlog_status_label.setProperty("role", "caption")
         self.evlog_status_label.setWordWrap(True)
-        self.evlog_status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.evlog_status_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         ec_l.addWidget(self.evlog_status_label)
-        root.addWidget(self.evlog_controls_card)
+        self.evlog_controls_card.setMinimumHeight(self.evlog_controls_card.sizeHint().height())
+        header_layout.addWidget(self.evlog_controls_card)
+        tab_layout.addWidget(header_widget, 0)
+
+        ev_container = QWidget()
+        self.evlog_scroll.setWidget(ev_container)
+        self.evlog_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        tab_layout.addWidget(self.evlog_scroll, 1)
+
+        root = QVBoxLayout(ev_container)
+        root.setContentsMargins(24, 6, 24, 24)
+        root.setSpacing(12)
 
         # Standard-user PERMISSION_DENIED graceful warning banner (hidden unless Security log denied)
         self.evlog_perm_banner = QFrame()
@@ -624,6 +665,39 @@ class EndpointPage(QWidget):
         else:
             self.evlog_progress_bar.hide()
 
+    def _restore_event_log_status(self, *, llm_done: bool = False, llm_error: bool = False) -> None:
+        report = self._last_evlog_report
+        if report is None:
+            self.evlog_status_label.setText(
+                self._tr(
+                    "event_log.status_ready",
+                    "Tamamen salt okunur Windows Event Log denetimi · Günlükler asla temizlenmez, yönetici yetkisi (UAC) istenmez.",
+                )
+            )
+            return
+        ts = format_timestamp_tr(report.collected_at)
+        if llm_done:
+            key = "event_log.status_llm_done"
+            default = "Son tarama: {time} · Toplam {total} olay · {high} yüksek riskli bulgu · Yerel LLM özeti hazır"
+        elif llm_error:
+            key = "event_log.status_llm_error"
+            default = (
+                "Son tarama: {time} · Toplam {total} olay · {high} yüksek riskli bulgu · "
+                "Yerel LLM özeti alınamadı (deterministik özet aktif)"
+            )
+        else:
+            key = "event_log.status_done"
+            default = "Son tarama: {time} · Toplam {total} olay · {high} yüksek riskli bulgu"
+        self.evlog_status_label.setText(
+            self._tr(
+                key,
+                default,
+                time=ts,
+                total=report.total_events,
+                high=report.high_risk_count,
+            )
+        )
+
     def set_event_log_llm_busy(self, busy: bool, message: str = "") -> None:
         self.evlog_llm_button.setEnabled((not busy) and (self._last_evlog_report is not None))
         if busy:
@@ -636,6 +710,7 @@ class EndpointPage(QWidget):
             )
         else:
             self.evlog_progress_bar.hide()
+            self._restore_event_log_status()
 
     def set_event_log_error(self, message: str) -> None:
         self.evlog_status_label.setText(sanitize_ui_text(message, max_len=220))
@@ -647,6 +722,7 @@ class EndpointPage(QWidget):
         )
         safe = sanitize_ui_text(message, max_len=180)
         self.evlog_llm_label.setText(f"{fallback}\n({safe})" if safe else fallback)
+        self._restore_event_log_status(llm_error=True)
 
     def show_event_log_report(self, report: EventLogSummaryReport) -> None:
         """Store and render a read-only EventLogSummaryReport safely."""
@@ -660,6 +736,8 @@ class EndpointPage(QWidget):
         """Store and render optional local LM Studio summary (or graceful offline fallback)."""
         self._last_evlog_llm = summary
         self._render_event_log_llm()
+        is_ok = bool(summary.ok and not summary.offline_fallback)
+        self._restore_event_log_status(llm_done=is_ok, llm_error=not is_ok)
 
     def _render_event_log_llm(self) -> None:
         summary = self._last_evlog_llm
@@ -677,18 +755,19 @@ class EndpointPage(QWidget):
                 "event_log.llm_offline_fallback",
                 "Yerel LM Studio çevrimdışı veya yanıt veremedi; yukarıdaki deterministik özet geçerlidir.",
             )
-            detail = sanitize_ui_text(summary.error_message, max_len=180)
+            detail = sanitize_ui_text(summary.error_message, max_len=320)
             self.evlog_llm_label.setText(f"{fallback}\n({detail})" if detail else fallback)
             return
 
         lines: list[str] = []
         if summary.summary_text:
-            lines.append(sanitize_ui_text(summary.summary_text, max_len=600))
+            lines.append(sanitize_ui_text(summary.summary_text, max_len=2400))
         if summary.recommended_steps:
             for step in summary.recommended_steps[:5]:
-                lines.append(f"• {sanitize_ui_text(step, max_len=200)}")
+                lines.append(f"• {sanitize_ui_text(step, max_len=600)}")
         if summary.uncertainty_note:
-            lines.append(f"Not: {sanitize_ui_text(summary.uncertainty_note, max_len=220)}")
+            note_prefix = self._tr("event_log.llm_note_prefix", "Not")
+            lines.append(f"{note_prefix}: {sanitize_ui_text(summary.uncertainty_note, max_len=800)}")
         self.evlog_llm_label.setText("\n".join(lines) or self._tr("common.none", "—"))
 
     def _render_event_log_report(self) -> None:
@@ -794,6 +873,8 @@ class EndpointPage(QWidget):
             self.posture_label.setText(i18n.tr("endpoint.posture_empty"))
             self.cve_meta_label.setText(i18n.tr("endpoint.cve_meta_waiting"))
             self.cve_warning_label.setText(i18n.tr("endpoint.cve_warning"))
+        else:
+            self._render_report()
 
         self.workspace_tabs.setTabText(0, escape_qt_mnemonic(i18n.tr("net_hunter.tab_inventory")))
         self.workspace_tabs.setTabText(1, escape_qt_mnemonic(i18n.tr("net_hunter.tab_net_hunter")))
@@ -838,6 +919,9 @@ class EndpointPage(QWidget):
         ])
         if self._last_evlog_report is not None:
             self._render_event_log_report()
+            if self._last_evlog_llm is not None:
+                is_ok = bool(self._last_evlog_llm.ok and not self._last_evlog_llm.offline_fallback)
+                self._restore_event_log_status(llm_done=is_ok, llm_error=not is_ok)
         else:
             self.evlog_status_label.setText(i18n.tr("event_log.status_ready"))
             self.evlog_det_label.setText(i18n.tr("event_log.det_empty"))
@@ -906,19 +990,35 @@ class EndpointPage(QWidget):
     def _render_report(self) -> None:
         if not self._last_report:
             return
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        is_en = str(lang).lower().startswith("en")
+        status_map = _STATUS_EN if is_en else _STATUS_TR
+        section_map = _SECTION_LABELS_EN if is_en else _SECTION_LABELS
+
         rep = self._last_report["masked"] if self.mask_host_check.isChecked() else self._last_report["unmasked"]
-        comp_tr = {"complete": "Tam (11/11)", "partial": "Kısmi", "insufficient_data": "Yetersiz Veri"}.get(
-            rep.get("completeness_status", ""), rep.get("completeness_status", "")
-        )
+        comp_key = str(rep.get("completeness_status", ""))
+        comp_label = {
+            "complete": self._tr("endpoint.comp_complete", "Tam (11/11)"),
+            "partial": self._tr("endpoint.comp_partial", "Kısmi"),
+            "insufficient_data": self._tr("endpoint.comp_insufficient", "Yetersiz Veri"),
+        }.get(comp_key, comp_key)
         self.status_hint.setText(
-            f"Son tarama: {format_timestamp_tr(str(rep.get('generated_at') or ''))} · Tamlık: {comp_tr}"
+            self._tr(
+                "endpoint.status_done",
+                "Son tarama: {time} · Tamlık: {completeness}",
+                time=format_timestamp_tr(str(rep.get("generated_at") or "")),
+                completeness=comp_label,
+            )
         )
 
         findings = rep.get("posture_findings_tr") or []
         disclaimer = str(rep.get("disclaimer_tr") or "").strip()
-        lines = [f"• {f}" for f in findings] or ["• Salt okunur denetim tamamlandı; belirgin yapılandırma uyarısı görülmedi."]
+        lines = [f"• {f}" for f in findings] or [
+            f"• {self._tr('endpoint.posture_clean', 'Salt okunur denetim tamamlandı; belirgin yapılandırma uyarısı görülmedi.')}"
+        ]
         if disclaimer:
-            lines.append(f"Uyarı: {disclaimer}")
+            warn_prefix = self._tr("endpoint.warning_prefix", "Uyarı")
+            lines.append(f"{warn_prefix}: {disclaimer}")
         self.posture_label.setText("\n".join(lines))
 
         inv = rep.get("inventory") or {}
@@ -935,8 +1035,8 @@ class EndpointPage(QWidget):
                 continue
             row = self.sections_table.rowCount()
             self.sections_table.insertRow(row)
-            st_label = _STATUS_TR.get(str(section.get("status", "")), str(section.get("status", "")))
-            self.sections_table.setItem(row, 0, QTableWidgetItem(_SECTION_LABELS.get(key, key)))
+            st_label = status_map.get(str(section.get("status", "")), str(section.get("status", "")))
+            self.sections_table.setItem(row, 0, QTableWidgetItem(section_map.get(key, key)))
             self.sections_table.setItem(row, 1, QTableWidgetItem(st_label))
             summary_text = self._summarize_section_data(key, section)
             summary_item = QTableWidgetItem(elide_text(summary_text, 110))
@@ -949,19 +1049,38 @@ class EndpointPage(QWidget):
         exact = cve_m.get("exact_version_matches") or []
         est = cve_m.get("estimated_matches") or []
         self.cve_meta_label.setText(
-            f"Kesin: {len(exact)} · Tahmini: {len(est)} · Önbellek: {cve_m.get('cached_cve_count', 0)} CVE"
+            self._tr(
+                "endpoint.cve_meta_counts",
+                "Kesin: {exact} · Tahmini: {estimated} · Önbellek: {cached} CVE",
+                exact=len(exact),
+                estimated=len(est),
+                cached=cve_m.get("cached_cve_count", 0),
+            )
         )
-        if cve_m.get("warning_tr"):
+        if cve_m.get("warning_tr") and not is_en:
             self.cve_warning_label.setText(str(cve_m["warning_tr"]))
+        else:
+            self.cve_warning_label.setText(
+                self._tr(
+                    "endpoint.cve_warning",
+                    "CPE eşleştirmesi ve CISA KEV bilgisi ön önceliklendirme içindir; tek başına cihazda kesin zafiyet kanıtı değildir.",
+                )
+            )
+
+        exact_lbl = self._tr("endpoint.conf_exact", "Kesin Sürüm")
+        est_lbl = self._tr("endpoint.conf_estimated", "Tahmini")
+        kev_active_lbl = self._tr("endpoint.kev_active", "Aktif Sömürü")
+        kev_none_lbl = self._tr("endpoint.kev_none", "Yok")
+        ver_unknown_lbl = self._tr("endpoint.version_unknown", "Belirsiz")
 
         self.cve_table.setRowCount(0)
-        for item, conf_label in [(m, "Kesin Sürüm") for m in exact] + [(m, "Tahmini") for m in est]:
+        for item, conf_label in [(m, exact_lbl) for m in exact] + [(m, est_lbl) for m in est]:
             row = self.cve_table.rowCount()
             self.cve_table.insertRow(row)
             cvss_str = str(item.get("cvss_score")) if item.get("cvss_score") is not None else "N/A"
-            kev_str = "Aktif Sömürü" if item.get("kev_listed") else "Yok"
+            kev_str = kev_active_lbl if item.get("kev_listed") else kev_none_lbl
             self.cve_table.setItem(row, 0, QTableWidgetItem(str(item.get("software_name", ""))))
-            self.cve_table.setItem(row, 1, QTableWidgetItem(str(item.get("installed_version") or "Belirsiz")))
+            self.cve_table.setItem(row, 1, QTableWidgetItem(str(item.get("installed_version") or ver_unknown_lbl)))
             self.cve_table.setItem(row, 2, QTableWidgetItem(str(item.get("cve_id", ""))))
             self.cve_table.setItem(row, 3, QTableWidgetItem(cvss_str))
             self.cve_table.setItem(row, 4, QTableWidgetItem(kev_str))

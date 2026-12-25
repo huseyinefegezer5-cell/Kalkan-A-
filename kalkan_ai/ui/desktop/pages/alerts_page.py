@@ -760,7 +760,9 @@ class AlertsPage(QWidget):
         self.enrich_vt_btn.setEnabled(False)
         self.enrich_abuseipdb_btn.setEnabled(False)
         self.ioc_intel_header.setText(
-            "Seçili IOC İstihbaratı (Yerel Çevrimdışı Feed ve Harici İtibar ayrı gösterilir)"
+            self._i18n.tr("alerts.intel_header")
+            if self._i18n is not None
+            else "Seçili IOC İstihbaratı (Yerel Çevrimdışı Feed ve Harici İtibar ayrı gösterilir)"
         )
         self.add_tag_btn.setEnabled(False)
         self.remove_tag_btn.setEnabled(False)
@@ -1078,7 +1080,9 @@ class AlertsPage(QWidget):
         self.ioc_local_feed_table.setRowCount(0)
         self.ioc_external_enrich_table.setRowCount(0)
         self.ioc_intel_header.setText(
-            "Seçili IOC İstihbaratı (Yerel Çevrimdışı Feed ve Harici İtibar ayrı gösterilir)"
+            self._i18n.tr("alerts.intel_header")
+            if self._i18n is not None
+            else "Seçili IOC İstihbaratı (Yerel Çevrimdışı Feed ve Harici İtibar ayrı gösterilir)"
         )
 
     def set_ioc_intel(
@@ -1174,7 +1178,13 @@ class AlertsPage(QWidget):
             self._selected_indicator_type = ioc_type
             self._intel_generation += 1
             self.ioc_intel_header.setText(
-                f"Seçili IOC İstihbaratı: {defang_text(val_norm)} ({ioc_type.upper()})"
+                self._i18n.tr(
+                    "alerts.intel_header_selected",
+                    value=defang_text(val_norm),
+                    type=ioc_type.upper(),
+                )
+                if self._i18n is not None
+                else f"Seçili IOC İstihbaratı: {defang_text(val_norm)} ({ioc_type.upper()})"
             )
             self._update_enrichment_buttons()
             self.ioc_intel_requested.emit(ind_id)

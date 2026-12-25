@@ -127,7 +127,8 @@ class PhishingPage(QWidget):
         sample_bar.addWidget(self.demo_label)
 
         self.demo_selector = QComboBox()
-        self.demo_selector.addItems(list(DEMOS.keys()))
+        for demo_key in DEMOS.keys():
+            self.demo_selector.addItem(demo_key, demo_key)
         self.demo_selector.setMinimumWidth(120)
         self.demo_selector.setMaximumWidth(230)
         sample_bar.addWidget(self.demo_selector)
@@ -272,7 +273,7 @@ class PhishingPage(QWidget):
         self._render_recent_activities()
 
     def _load_selected_demo(self) -> None:
-        key = self.demo_selector.currentText()
+        key = str(self.demo_selector.currentData() or self.demo_selector.currentText())
         if key in DEMOS:
             self.message_input.setPlainText(DEMOS[key])
 
@@ -396,6 +397,7 @@ class PhishingPage(QWidget):
             item = self.activity_items_layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.setParent(None)
                 w.deleteLater()
 
         t = self._tokens
@@ -474,6 +476,20 @@ class PhishingPage(QWidget):
         self.url_inspector_button.setText(escape_qt_mnemonic(i18n.tr("url_inspector.btn_open_from_phishing")))
         self.url_inspector_button.setToolTip(i18n.tr("url_inspector.subtitle"))
         self.demo_label.setText(i18n.tr("phishing.demo_label"))
+        demo_key_map = {
+            "Sahte HGS / Kargo": "phishing.demo_hgs",
+            "Prompt injection e-postası": "phishing.demo_injection",
+            "Güvenli toplantı mesajı": "phishing.demo_safe",
+        }
+        self.demo_selector.blockSignals(True)
+        try:
+            for idx in range(self.demo_selector.count()):
+                canon = str(self.demo_selector.itemData(idx) or self.demo_selector.itemText(idx))
+                loc_key = demo_key_map.get(canon)
+                if loc_key:
+                    self.demo_selector.setItemText(idx, i18n.tr(loc_key))
+        finally:
+            self.demo_selector.blockSignals(False)
         self.load_demo_btn.setText(escape_qt_mnemonic(i18n.tr("phishing.btn_load_demo")))
         self.message_input.setPlaceholderText(i18n.tr("phishing.input_placeholder"))
         self.clear_button.setText(escape_qt_mnemonic(i18n.tr("phishing.btn_clear")))

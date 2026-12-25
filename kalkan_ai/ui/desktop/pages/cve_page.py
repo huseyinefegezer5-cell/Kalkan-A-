@@ -104,6 +104,7 @@ class CveIntelPage(QWidget):
         self._ioc_search_busy: bool = False
         self._ioc_detail_busy: bool = False
         self._ioc_enrichment_busy: bool = False
+        self._cache_count: int | None = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 12, 28, 22)
@@ -130,7 +131,7 @@ class CveIntelPage(QWidget):
         root.addLayout(head)
 
         self.intel_tabs = QTabWidget()
-        self.intel_tabs.addTab(self._build_cve_tab(), "CVE & NVD / KEV")
+        self.intel_tabs.addTab(self._build_cve_tab(), escape_qt_mnemonic("CVE & NVD / KEV"))
         self.intel_tabs.addTab(self._build_offline_feed_tab(), "Çevrimdışı Feed'ler")
         self.intel_tabs.addTab(self._build_sources_tab(), "İstihbarat Kaynakları")
         self.intel_tabs.addTab(self._build_ioc_search_tab(), "IOC İstihbarat Arama")
@@ -647,6 +648,16 @@ class CveIntelPage(QWidget):
         self.exact_match_label.show()
 
     def set_cache_summary(self, text: str) -> None:
+        import re as _re
+
+        m = _re.search(r"(\d+)", str(text or ""))
+        if m and ("önbellek" in str(text).lower() or "cache" in str(text).lower()):
+            self._cache_count = int(m.group(1))
+            if self._i18n is not None:
+                self.cache_status_label.setText(self._i18n.tr("cve.cache_status", count=self._cache_count))
+                return
+        else:
+            self._cache_count = None
         self.cache_status_label.setText(text)
 
     def set_cves(
@@ -1367,6 +1378,8 @@ class CveIntelPage(QWidget):
         self._i18n = i18n
         self.page_title_label.setText(i18n.tr("cve.title"))
         self.page_subtitle_label.setText(i18n.tr("cve.subtitle"))
+        if self._cache_count is not None:
+            self.cache_status_label.setText(i18n.tr("cve.cache_status", count=self._cache_count))
         self.intel_tabs.setTabText(0, escape_qt_mnemonic(i18n.tr("cve.tab_cve")))
         self.intel_tabs.setTabText(1, escape_qt_mnemonic(i18n.tr("cve.tab_feeds")))
         self.intel_tabs.setTabText(2, escape_qt_mnemonic(i18n.tr("cve.tab_sources")))

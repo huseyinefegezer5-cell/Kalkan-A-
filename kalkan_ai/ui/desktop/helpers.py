@@ -442,8 +442,9 @@ def sanitize_ui_text(raw: Any, *, max_len: int = 0, defang_all_dots: bool = Fals
     text = str(raw or "")
     if not text:
         return ""
-    if len(text) > _MAX_SANITIZE_INPUT_LEN:
-        text = text[:_MAX_SANITIZE_INPUT_LEN]
+    cap = _MAX_SANITIZE_INPUT_LEN if max_len <= 0 else min(max(_MAX_SANITIZE_INPUT_LEN, max_len), 4096)
+    if len(text) > cap:
+        text = text[:cap]
     cleaned = _ZERO_WIDTH_AND_BIDI_RE.sub("", text)
     cleaned = _UNSAFE_CTRL_RE.sub(" ", cleaned)
     cleaned = " ".join(cleaned.split())
