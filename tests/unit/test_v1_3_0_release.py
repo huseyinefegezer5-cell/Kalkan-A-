@@ -15,7 +15,7 @@ class TestV130Release(unittest.TestCase):
     """Verify v1.3.0 final version alignment, release notes, and SHA-256 package checksums."""
 
     def test_v1_3_0_version_and_release_notes_aligned(self) -> None:
-        self.assertTrue(APP_VERSION.startswith(("1.3.", "1.4.")))
+        self.assertTrue(APP_VERSION.startswith(("1.3.", "1.4.", "1.5.")))
 
         notes_path = PROJECT_ROOT / "docs" / "RELEASE_NOTES_v1.3.0.md"
         self.assertTrue(notes_path.exists())

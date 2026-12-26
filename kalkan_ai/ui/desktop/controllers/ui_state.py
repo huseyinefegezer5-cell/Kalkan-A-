@@ -6,8 +6,91 @@ LM Studio status and background IMAP scans toggled an invisible progress bar on 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from PySide6.QtCore import QObject, Signal
+
+TRAY_SETTINGS_KEY = "tray_notifications_config"
+DEFAULT_NOTIFICATION_COOLDOWN_SECONDS = 120
+
+
+@dataclass(frozen=True)
+class TrayPreferencesState:
+    """Persisted System Tray & Smart Notification preferences (PAKET 4G).
+
+    `minimize_to_tray_on_close` defaults to False so standard close behavior and offscreen tests
+    remain unaffected unless explicitly enabled by the user.
+    """
+
+    minimize_to_tray_on_close: bool = False
+    smart_notifications_enabled: bool = True
+    notification_cooldown_seconds: int = DEFAULT_NOTIFICATION_COOLDOWN_SECONDS
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "minimize_to_tray_on_close": bool(self.minimize_to_tray_on_close),
+            "smart_notifications_enabled": bool(self.smart_notifications_enabled),
+            "notification_cooldown_seconds": max(5, min(3600, int(self.notification_cooldown_seconds))),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "TrayPreferencesState":
+        if not isinstance(raw, dict):
+            return cls()
+        try:
+            cooldown = int(raw.get("notification_cooldown_seconds", DEFAULT_NOTIFICATION_COOLDOWN_SECONDS))
+        except (TypeError, ValueError):
+            cooldown = DEFAULT_NOTIFICATION_COOLDOWN_SECONDS
+        cooldown = max(5, min(3600, cooldown))
+        return cls(
+            minimize_to_tray_on_close=bool(raw.get("minimize_to_tray_on_close", False)),
+            smart_notifications_enabled=bool(raw.get("smart_notifications_enabled", True)),
+            notification_cooldown_seconds=cooldown,
+        )
+
+
+class TrayPreferencesController(QObject):
+    """Persists and broadcasts System Tray & Smart Notification preferences via SettingsRepository."""
+
+    preferences_changed = Signal(object)  # TrayPreferencesState
+
+    def __init__(self, *, settings_repo: Any | None = None, parent: QObject | None = None):
+        super().__init__(parent)
+        self._settings_repo = settings_repo
+        self._demo_mode: bool = False
+        self._current = self._load()
+
+    @property
+    def current(self) -> TrayPreferencesState:
+        return self._current
+
+    def _load(self) -> TrayPreferencesState:
+        if self._settings_repo is None:
+            return TrayPreferencesState()
+        try:
+            raw = self._settings_repo.get(TRAY_SETTINGS_KEY, None)
+            return TrayPreferencesState.from_dict(raw)
+        except Exception:
+            return TrayPreferencesState()
+
+    def rebind_settings_repo(self, settings_repo: Any | None, *, is_demo: bool = False) -> None:
+        was_demo = self._demo_mode
+        self._settings_repo = settings_repo
+        self._demo_mode = bool(is_demo)
+        if was_demo and not self._demo_mode:
+            self._current = self._load()
+            self.preferences_changed.emit(self._current)
+
+    def update(self, prefs: TrayPreferencesState, *, persist: bool = True) -> TrayPreferencesState:
+        normalized = TrayPreferencesState.from_dict(prefs.to_dict())
+        self._current = normalized
+        if persist and self._settings_repo is not None and not self._demo_mode:
+            try:
+                self._settings_repo.set(TRAY_SETTINGS_KEY, normalized.to_dict())
+            except Exception:
+                pass
+        self.preferences_changed.emit(normalized)
+        return normalized
 
 
 @dataclass(frozen=True)
@@ -134,4 +217,12 @@ class BusyStateRegistry(QObject):
             self.any_busy_changed.emit(now_any)
 
 
-__all__ = ["ModelConnectionState", "ModelStatusController", "BusyStateRegistry"]
+__all__ = [
+    "DEFAULT_NOTIFICATION_COOLDOWN_SECONDS",
+    "TRAY_SETTINGS_KEY",
+    "TrayPreferencesState",
+    "TrayPreferencesController",
+    "ModelConnectionState",
+    "ModelStatusController",
+    "BusyStateRegistry",
+]

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QStackedWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,6 +36,7 @@ from kalkan_ai.core.config import (
 from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.endpoint.active_sentinel import ALLOWED_IMAP_INTERVAL_MINUTES, SentinelConfig
 from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine, RuleValidationError
+from kalkan_ai.ui.desktop.controllers.ui_state import TrayPreferencesState
 from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, plain_tooltip_text, risk_level_label_tr, sanitize_ui_text
 from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeMode, ThemeTokens
 from kalkan_ai.ui.desktop.widgets.data_table import KalkanTableWidget
@@ -64,6 +66,7 @@ class SettingsDialog(QDialog):
     demo_toggle_requested = Signal()
     sentinel_config_changed = Signal(object)  # SentinelConfig
     llm_backend_selected = Signal(str)  # "lm_studio" | "ollama"
+    tray_preferences_changed = Signal(object)  # TrayPreferencesState
 
     def __init__(
         self,
@@ -73,6 +76,7 @@ class SettingsDialog(QDialog):
         demo_active: bool = False,
         sentinel_config: SentinelConfig | None = None,
         sentinel_status: str = "off",
+        tray_preferences: TrayPreferencesState | None = None,
         lm_endpoint: str = "http://127.0.0.1:1234/v1",
         llm_backend: str = LLM_BACKEND_LM_STUDIO,
         db_path_text: str = "",
@@ -86,6 +90,7 @@ class SettingsDialog(QDialog):
         self._demo_active = bool(demo_active)
         self._sentinel_config: SentinelConfig = sentinel_config or SentinelConfig()
         self._sentinel_status: str = sentinel_status or "off"
+        self._tray_preferences: TrayPreferencesState = tray_preferences or TrayPreferencesState()
         self._settings_repo = settings_repo
         initial_backend = str(llm_backend or LLM_BACKEND_LM_STUDIO).strip().lower()
         if not self._demo_active and self._settings_repo is not None:
@@ -167,6 +172,7 @@ class SettingsDialog(QDialog):
             demo_active=self._demo_active,
             sentinel_config=self._sentinel_config,
             sentinel_status=self._sentinel_status,
+            tray_preferences=self._tray_preferences,
             llm_backend=self._llm_backend,
             lm_endpoint=self._lm_endpoint,
             db_path_text=self._db_path_text,
@@ -223,6 +229,43 @@ class SettingsDialog(QDialog):
 
         ac_l.addLayout(form)
         lay.addWidget(self.appearance_card)
+
+        # PAKET 4G: System Tray & Smart Desktop Notifications Card
+        self.tray_card = GlassCard(elevated=True)
+        tc_l = QVBoxLayout(self.tray_card)
+        tc_l.setContentsMargins(16, 14, 16, 14)
+        tc_l.setSpacing(10)
+
+        self.tray_section_label = QLabel()
+        self.tray_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.tray_section_label.setProperty("role", "section-title")
+        tc_l.addWidget(self.tray_section_label)
+
+        self.minimize_to_tray_check = QCheckBox()
+        self.minimize_to_tray_check.setChecked(False)
+        self.minimize_to_tray_check.toggled.connect(self._emit_tray_preferences)
+        tc_l.addWidget(self.minimize_to_tray_check)
+
+        self.smart_notifications_check = QCheckBox()
+        self.smart_notifications_check.setChecked(True)
+        self.smart_notifications_check.toggled.connect(self._emit_tray_preferences)
+        tc_l.addWidget(self.smart_notifications_check)
+
+        cd_row = QHBoxLayout()
+        cd_row.setSpacing(8)
+        self.notification_cooldown_label = QLabel()
+        self.notification_cooldown_label.setTextFormat(Qt.TextFormat.PlainText)
+        cd_row.addWidget(self.notification_cooldown_label)
+        self.notification_cooldown_spin = QSpinBox()
+        self.notification_cooldown_spin.setRange(5, 3600)
+        self.notification_cooldown_spin.setValue(120)
+        self.notification_cooldown_spin.setSuffix(" s")
+        self.notification_cooldown_spin.valueChanged.connect(self._emit_tray_preferences)
+        cd_row.addWidget(self.notification_cooldown_spin)
+        cd_row.addStretch(1)
+        tc_l.addLayout(cd_row)
+
+        lay.addWidget(self.tray_card)
         lay.addStretch(1)
         return page
 
@@ -721,6 +764,15 @@ class SettingsDialog(QDialog):
                 pass
         self.llm_backend_selected.emit(backend)
 
+    def _emit_tray_preferences(self, *_args) -> None:
+        prefs = TrayPreferencesState(
+            minimize_to_tray_on_close=self.minimize_to_tray_check.isChecked(),
+            smart_notifications_enabled=self.smart_notifications_check.isChecked(),
+            notification_cooldown_seconds=int(self.notification_cooldown_spin.value()),
+        )
+        self._tray_preferences = prefs
+        self.tray_preferences_changed.emit(prefs)
+
     def _on_language_combo_changed(self, idx: int) -> None:
         lang = str(self.language_combo.itemData(idx) or "tr")
         self.language_selected.emit(lang)
@@ -740,6 +792,7 @@ class SettingsDialog(QDialog):
         demo_active: bool | None = None,
         sentinel_config: SentinelConfig | None = None,
         sentinel_status: str | None = None,
+        tray_preferences: TrayPreferencesState | None = None,
         llm_backend: str | None = None,
         lm_endpoint: str | None = None,
         db_path_text: str | None = None,
@@ -806,6 +859,26 @@ class SettingsDialog(QDialog):
         if sentinel_status is not None:
             self._sentinel_status = sentinel_status
             self._refresh_sentinel_status()
+
+        if tray_preferences is not None:
+            self._tray_preferences = tray_preferences
+            for w in (
+                self.minimize_to_tray_check,
+                self.smart_notifications_check,
+                self.notification_cooldown_spin,
+            ):
+                w.blockSignals(True)
+            try:
+                self.minimize_to_tray_check.setChecked(bool(tray_preferences.minimize_to_tray_on_close))
+                self.smart_notifications_check.setChecked(bool(tray_preferences.smart_notifications_enabled))
+                self.notification_cooldown_spin.setValue(int(tray_preferences.notification_cooldown_seconds))
+            finally:
+                for w in (
+                    self.minimize_to_tray_check,
+                    self.smart_notifications_check,
+                    self.notification_cooldown_spin,
+                ):
+                    w.blockSignals(False)
 
         if llm_backend is not None:
             norm = str(llm_backend).strip().lower()
@@ -887,10 +960,15 @@ class SettingsDialog(QDialog):
             if item is not None:
                 item.setText(i18n.tr(k))
 
-        # Cat 0: General & Appearance
+        # Cat 0: General & Appearance + System Tray (PAKET 4G)
         self.appearance_section_label.setText(i18n.tr("settings.appearance_section"))
         self.language_row_label.setText(i18n.tr("settings.lang_label"))
         self.theme_row_label.setText(i18n.tr("settings.theme_label"))
+        self.tray_section_label.setText(i18n.tr("tray.settings_section"))
+        self.minimize_to_tray_check.setText(escape_qt_mnemonic(i18n.tr("tray.minimize_on_close")))
+        self.smart_notifications_check.setText(escape_qt_mnemonic(i18n.tr("tray.smart_notifications")))
+        self.notification_cooldown_label.setText(i18n.tr("tray.cooldown_label"))
+        self.notification_cooldown_spin.setSuffix(f" {i18n.tr('common.seconds_short')}")
 
         self.language_combo.blockSignals(True)
         try:
@@ -990,6 +1068,7 @@ class SettingsDialog(QDialog):
     def apply_theme(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
         self.appearance_card.apply_theme(tokens)
+        self.tray_card.apply_theme(tokens)
         self.sentinel_card.apply_theme(tokens)
         self.rules_card.apply_theme(tokens)
         self.rules_table.apply_theme(tokens)

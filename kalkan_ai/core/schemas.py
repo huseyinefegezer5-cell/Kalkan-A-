@@ -28,6 +28,65 @@ class IncidentStatus(str, Enum):
     FALSE_POSITIVE = "FALSE_POSITIVE"
 
 
+class CaseStatus(str, Enum):
+    OPEN = "open"
+    INVESTIGATING = "investigating"
+    CONTAINED = "contained"
+    CLOSED = "closed"
+    FALSE_POSITIVE = "false_positive"
+
+
+class CasePriority(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+CASE_STATUS_VALUES: frozenset[str] = frozenset(s.value for s in CaseStatus)
+CASE_PRIORITY_VALUES: frozenset[str] = frozenset(p.value for p in CasePriority)
+
+
+def incident_status_to_case_status(status: IncidentStatus) -> str:
+    """Map legacy IncidentStatus enum to normalized CaseStatus value."""
+    mapping = {
+        IncidentStatus.NEW: CaseStatus.OPEN.value,
+        IncidentStatus.INVESTIGATING: CaseStatus.INVESTIGATING.value,
+        IncidentStatus.RESOLVED: CaseStatus.CLOSED.value,
+        IncidentStatus.FALSE_POSITIVE: CaseStatus.FALSE_POSITIVE.value,
+    }
+    return mapping.get(status, CaseStatus.OPEN.value)
+
+
+def case_status_to_incident_status(case_status: str) -> IncidentStatus:
+    """Map normalized CaseStatus value back to legacy IncidentStatus enum."""
+    norm = (case_status or "").strip().lower()
+    mapping = {
+        CaseStatus.OPEN.value: IncidentStatus.NEW,
+        CaseStatus.INVESTIGATING.value: IncidentStatus.INVESTIGATING,
+        CaseStatus.CONTAINED.value: IncidentStatus.INVESTIGATING,
+        CaseStatus.CLOSED.value: IncidentStatus.RESOLVED,
+        CaseStatus.FALSE_POSITIVE.value: IncidentStatus.FALSE_POSITIVE,
+    }
+    if norm not in mapping:
+        raise ValueError(
+            f"Geçersiz vaka durumu: {case_status!r}. İzin verilenler: {sorted(CASE_STATUS_VALUES)}"
+        )
+    return mapping[norm]
+
+
+def risk_level_to_case_priority(level: RiskLevel) -> str:
+    """Derive default CasePriority from a 5-level RiskLevel."""
+    mapping = {
+        RiskLevel.CRITICAL: CasePriority.CRITICAL.value,
+        RiskLevel.HIGH: CasePriority.HIGH.value,
+        RiskLevel.MEDIUM: CasePriority.MEDIUM.value,
+        RiskLevel.LOW: CasePriority.LOW.value,
+        RiskLevel.SAFE: CasePriority.LOW.value,
+    }
+    return mapping.get(level, CasePriority.MEDIUM.value)
+
+
 class IocType(str, Enum):
     URL = "url"
     DOMAIN = "domain"
@@ -125,6 +184,10 @@ class IncidentRecord(BaseModel):
     analyst_notes: str = ""
     related_ids: list[str] = Field(default_factory=list)
     legacy_alert_id: int | None = None
+    case_status: str = CaseStatus.OPEN.value
+    case_priority: str = CasePriority.MEDIUM.value
+    case_tags: list[str] = Field(default_factory=list)
+    case_updated_at: str = ""
 
 
 class IndicatorRecord(BaseModel):

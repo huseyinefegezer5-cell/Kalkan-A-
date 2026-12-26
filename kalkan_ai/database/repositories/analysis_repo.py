@@ -233,13 +233,18 @@ class AnalysisRepository:
             updated["incidents"] = int(
                 conn.execute("UPDATE incidents SET summary = '[ANONYMIZED]', analyst_notes = ''").rowcount
             )
+            inc_cols = {str(r[1]).lower() for r in conn.execute("PRAGMA table_info(incidents)").fetchall()}
+            if "case_tags" in inc_cols:
+                conn.execute("UPDATE incidents SET case_tags = '[]'")
             updated["email_scans"] = int(
                 conn.execute("UPDATE email_scans SET subject_preview = '[ANONYMIZED]', sender_domain = '[ANONYMIZED]'").rowcount
             )
-            # Additive v3/v5/v6 evidence, workflow & threat intel tables: preserve FKs, IOC/CVE IDs, verdicts & statuses.
+            # Additive v3/v5/v6/v8 evidence, workflow, case notes & threat intel tables: preserve FKs, IOC/CVE IDs, verdicts & statuses.
             for table, sql in (
                 ("incident_tags", "UPDATE incident_tags SET tag = '[ANONYMIZED-' || id || ']'"),
                 ("incident_tasks", "UPDATE incident_tasks SET title = '[ANONYMIZED]'"),
+                ("incident_notes", "UPDATE incident_notes SET body = '[ANONYMIZED]', author = '[ANONYMIZED]'"),
+                ("case_audit_log", "UPDATE case_audit_log SET old_value = '[ANONYMIZED]', new_value = '[ANONYMIZED]'"),
                 ("incident_ioc_links", "UPDATE incident_ioc_links SET evidence_summary = '[ANONYMIZED]'"),
                 ("incident_cve_links", "UPDATE incident_cve_links SET evidence_summary = '[ANONYMIZED]'"),
                 ("ioc_enrichments", "UPDATE ioc_enrichments SET summary = '[ANONYMIZED]', details_json = '{}'"),
@@ -278,13 +283,13 @@ class AnalysisRepository:
         with self.db.connection() as conn:
             for table in ("indicator_observations", "indicators", "email_scans", "incidents", "analyses"):
                 deleted[table] = int(conn.execute(f"DELETE FROM {table}").rowcount)
-            for legacy_table in ("analysis_logs", "message_alerts"):
+            for optional_table in ("analysis_logs", "message_alerts", "rag_documents", "rag_documents_fts"):
                 exists = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                    (legacy_table,),
+                    (optional_table,),
                 ).fetchone()
                 if exists:
-                    deleted[legacy_table] = int(conn.execute(f"DELETE FROM {legacy_table}").rowcount)
+                    deleted[optional_table] = int(conn.execute(f"DELETE FROM {optional_table}").rowcount)
             conn.execute(
                 "INSERT INTO audit_logs (created_at, actor, action, target_type, target_id, details_json) "
                 "VALUES (?, 'user', 'delete_all_operational_data', 'database', 'all', ?)",

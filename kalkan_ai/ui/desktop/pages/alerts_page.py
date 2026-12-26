@@ -5,12 +5,18 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
     QStackedWidget,
@@ -24,12 +30,16 @@ from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.services.timeline_correlator import CorrelatedTimeline, TimelineCorrelator
 from kalkan_ai.engines.incident_graph import GraphData, IncidentGraphBuilder
 from kalkan_ai.engines.mitre_mapper import MitrePlaybookMapper
+from kalkan_ai.reporting.case_bundle_exporter import CaseBundleExporter, sanitize_archive_filename
 from kalkan_ai.reporting.incident_report_exporter import IncidentReportData, IncidentReportExporter
+from kalkan_ai.reporting.stix_exporter import Stix21Exporter
 from kalkan_ai.ui.desktop.helpers import (
     association_origin_label_tr,
     association_relation_label_tr,
     association_status_label_tr,
     audit_action_label_tr,
+    case_priority_label_tr,
+    case_status_label_tr,
     defang_text,
     elide_text,
     escape_qt_mnemonic,
@@ -58,6 +68,21 @@ _FILTER_STATES: tuple[tuple[str, str], ...] = (
     ("FALSE_POSITIVE", "Yanlış Alarm"),
 )
 
+_CASE_STATUS_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("open", "case.status_open"),
+    ("investigating", "case.status_investigating"),
+    ("contained", "case.status_contained"),
+    ("closed", "case.status_closed"),
+    ("false_positive", "case.status_false_positive"),
+)
+
+_CASE_PRIORITY_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("low", "case.priority_low"),
+    ("medium", "case.priority_medium"),
+    ("high", "case.priority_high"),
+    ("critical", "case.priority_critical"),
+)
+
 
 class AlertsPage(QWidget):
     """Master-detail SOC Incident & Alert Center connected to IncidentManager & Allowlist."""
@@ -71,6 +96,8 @@ class AlertsPage(QWidget):
     review_evidence_requested = Signal(str, int, bool)
     confirm_cve_impact_requested = Signal(str, str)
     add_note_requested = Signal(str, str)
+    delete_note_requested = Signal(str, int)
+    case_update_requested = Signal(str, str, str, str)  # incident_id, case_status, case_priority, case_tags_csv
     add_tag_requested = Signal(str, str)
     remove_tag_requested = Signal(str, str)
     add_task_requested = Signal(str, str)
@@ -91,13 +118,26 @@ class AlertsPage(QWidget):
         self._mitre_mapper = MitrePlaybookMapper()
         self._graph_builder = IncidentGraphBuilder()
         self._report_exporter = IncidentReportExporter()
+        self._stix_exporter = Stix21Exporter()
+        self._case_bundle_exporter = CaseBundleExporter(
+            stix_exporter=self._stix_exporter,
+            report_exporter=self._report_exporter,
+        )
         self._demo_mode: bool = False
         self._last_ioc_links: list[dict[str, Any]] = []
+        self._last_cve_links: list[dict[str, Any]] = []
+        self._last_audit_logs: list[dict[str, Any]] = []
+        self._last_tags: list[dict[str, Any]] = []
+        self._last_tasks: list[dict[str, Any]] = []
+        self._last_case_audit_log: list[dict[str, Any]] = []
         self._last_mitre_matches: list[Any] = []
         self._last_graph_data: GraphData | None = None
         self._last_timeline: CorrelatedTimeline | None = None
+        self._last_notes: list[dict[str, Any]] = []
         self._records: list[dict[str, Any]] = []
         self._active_filter = "ALL"
+        self._active_case_status_filter = ""
+        self._active_case_priority_filter = ""
         self._selected_record_id: str = ""
         self._selected_evidence: tuple[str, int] | None = None
         self._selected_evidence_other_ids: list[str] = []
@@ -133,7 +173,7 @@ class AlertsPage(QWidget):
         self.subtitle_label.setWordWrap(True)
         root.addWidget(self.subtitle_label)
 
-        # Search + Status Filter Pills
+        # Search + Case Filters (row 1) & Status Filter Pills (row 2) for clean layout at 980x660
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
         self._search_debounce_timer = QTimer(self)
@@ -147,6 +187,25 @@ class AlertsPage(QWidget):
         self.search_input.returnPressed.connect(self._flush_search_render)
         filter_row.addWidget(self.search_input, 1)
 
+        self.case_status_filter_combo = QComboBox()
+        self.case_status_filter_combo.setMinimumWidth(115)
+        self.case_status_filter_combo.addItem("Vaka: Tümü", "")
+        for code, _key in _CASE_STATUS_OPTIONS:
+            self.case_status_filter_combo.addItem(case_status_label_tr(code, lang="tr"), code)
+        self.case_status_filter_combo.currentIndexChanged.connect(self._on_case_filters_changed)
+        filter_row.addWidget(self.case_status_filter_combo)
+
+        self.case_priority_filter_combo = QComboBox()
+        self.case_priority_filter_combo.setMinimumWidth(115)
+        self.case_priority_filter_combo.addItem("Öncelik: Tümü", "")
+        for code, _key in _CASE_PRIORITY_OPTIONS:
+            self.case_priority_filter_combo.addItem(case_priority_label_tr(code, lang="tr"), code)
+        self.case_priority_filter_combo.currentIndexChanged.connect(self._on_case_filters_changed)
+        filter_row.addWidget(self.case_priority_filter_combo)
+        root.addLayout(filter_row)
+
+        pills_row = QHBoxLayout()
+        pills_row.setSpacing(6)
         for key, label in _FILTER_STATES:
             btn = QPushButton(label)
             btn.setProperty("variant", "pill")
@@ -154,8 +213,9 @@ class AlertsPage(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, k=key: self._set_filter(k))
             self._filter_buttons[key] = btn
-            filter_row.addWidget(btn)
-        root.addLayout(filter_row)
+            pills_row.addWidget(btn)
+        pills_row.addStretch(1)
+        root.addLayout(pills_row)
 
         # Responsive Master-Detail Splitter (user-draggable vertical handle)
         self.splitter = QSplitter(Qt.Orientation.Vertical)
@@ -167,14 +227,20 @@ class AlertsPage(QWidget):
         tc_l = QVBoxLayout(self.table_card)
         tc_l.setContentsMargins(14, 12, 14, 12)
         self.table = KalkanTableWidget(
-            ["Zaman", "Önem", "Kaynak", "Özet", "Durum"],
-            badge_columns=(1, 4),
+            ["Zaman", "Önem", "Kaynak", "Özet", "Durum", "Öncelik"],
+            badge_columns=(1, 4, 5),
         )
         self.table.setMinimumHeight(170)
-        self.table.setColumnWidth(0, 140)
-        self.table.setColumnWidth(1, 105)
-        self.table.setColumnWidth(2, 150)
-        self.table.setColumnWidth(3, 360)
+        hdr = self.table.horizontalHeader()
+        hdr.setStretchLastSection(False)
+        hdr.setMinimumSectionSize(76)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setColumnWidth(2, 105)
         self.table.cellClicked.connect(self._on_row_clicked)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         tc_l.addWidget(self.table)
@@ -186,19 +252,23 @@ class AlertsPage(QWidget):
         dw_l.setSpacing(6)
 
         self.detail_tabs = QTabWidget()
+        self.detail_tabs.setUsesScrollButtons(False)
 
         self.detail_card = RiskResultCard(
             empty_badge="OLAY SEÇİLMEDİ",
             empty_title="Detayları ve durum geçişlerini yönetmek için listeden bir olay seçin.",
             empty_placeholder="Bir olay seçildiğinde teknik analiz, korelasyon bağlantıları ve analist notları burada görünür.",
         )
-        self.detail_tabs.addTab(self.detail_card, escape_qt_mnemonic("Özet & Analiz"))
+        self.detail_tabs.addTab(self.detail_card, escape_qt_mnemonic("Özet"))
 
-        # Tab 2: IOC & CVE Evidence Associations + Explicit Analyst Review
+        # Tab 2: IOC & CVE Evidence Associations + Explicit Analyst Review (scrollable container prevents vertical crushing)
+        self.evidence_scroll = QScrollArea()
+        self.evidence_scroll.setWidgetResizable(True)
+        self.evidence_scroll.setFrameShape(QFrame.Shape.NoFrame)
         evidence_tab = QWidget()
         ev_l = QVBoxLayout(evidence_tab)
         ev_l.setContentsMargins(6, 6, 6, 6)
-        ev_l.setSpacing(6)
+        ev_l.setSpacing(8)
 
         self.ioc_section_label = QLabel("İlişkili IOC Kanıtları")
         self.ioc_section_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -209,6 +279,7 @@ class AlertsPage(QWidget):
             ["IOC", "İlişki", "Köken", "Güven", "Durum", "Çoklu Olay", "Kanıt Özeti"],
             badge_columns=(4,),
         )
+        self.ioc_evidence_table.setMinimumHeight(135)
         self.ioc_evidence_table.setColumnWidth(0, 175)
         self.ioc_evidence_table.setColumnWidth(1, 115)
         self.ioc_evidence_table.setColumnWidth(2, 135)
@@ -246,7 +317,8 @@ class AlertsPage(QWidget):
         self.ioc_local_feed_table = KalkanTableWidget(
             ["Çevrimdışı Feed", "Karar", "Güven", "Özet"]
         )
-        self.ioc_local_feed_table.setMaximumHeight(92)
+        self.ioc_local_feed_table.setMinimumHeight(125)
+        self.ioc_local_feed_table.setMaximumHeight(165)
         self.ioc_local_feed_table.setColumnWidth(0, 125)
         self.ioc_local_feed_table.setColumnWidth(1, 75)
         self.ioc_local_feed_table.setColumnWidth(2, 55)
@@ -255,7 +327,8 @@ class AlertsPage(QWidget):
         self.ioc_external_enrich_table = KalkanTableWidget(
             ["Harici Sağlayıcı", "Karar", "Güven", "Önbellek", "Sorgu", "Özet"]
         )
-        self.ioc_external_enrich_table.setMaximumHeight(92)
+        self.ioc_external_enrich_table.setMinimumHeight(125)
+        self.ioc_external_enrich_table.setMaximumHeight(165)
         self.ioc_external_enrich_table.setColumnWidth(0, 115)
         self.ioc_external_enrich_table.setColumnWidth(1, 75)
         self.ioc_external_enrich_table.setColumnWidth(2, 55)
@@ -273,6 +346,7 @@ class AlertsPage(QWidget):
             ["CVE ID", "CVSS / KEV", "İlişki", "Köken", "Güven", "Durum", "Sistem Etkisi", "Çoklu Olay"],
             badge_columns=(5,),
         )
+        self.cve_evidence_table.setMinimumHeight(135)
         self.cve_evidence_table.setColumnWidth(0, 125)
         self.cve_evidence_table.setColumnWidth(1, 95)
         self.cve_evidence_table.setColumnWidth(2, 115)
@@ -283,42 +357,49 @@ class AlertsPage(QWidget):
         self.cve_evidence_table.itemSelectionChanged.connect(self._on_cve_evidence_selected)
         ev_l.addWidget(self.cve_evidence_table, 1)
 
-        ev_foot = QHBoxLayout()
-        ev_foot.setSpacing(8)
         self.evidence_notice_label = QLabel(
             "Not: Metinde CVE geçmesi (CVE_TEXT_MENTION) sistemin etkilendiğini tek başına kanıtlamaz."
         )
         self.evidence_notice_label.setTextFormat(Qt.TextFormat.PlainText)
         self.evidence_notice_label.setProperty("role", "subtitle")
-        ev_foot.addWidget(self.evidence_notice_label, 1)
+        self.evidence_notice_label.setWordWrap(True)
+        ev_l.addWidget(self.evidence_notice_label)
 
+        ev_foot = QHBoxLayout()
+        ev_foot.setSpacing(6)
         self.approve_evidence_btn = QPushButton("Seçili Kanıtı Onayla")
         self.approve_evidence_btn.setProperty("variant", "primary")
+        self.approve_evidence_btn.setStyleSheet("padding: 6px 10px;")
         self.approve_evidence_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.approve_evidence_btn.clicked.connect(lambda: self._emit_evidence_review(True))
         self.approve_evidence_btn.setEnabled(False)
         ev_foot.addWidget(self.approve_evidence_btn)
 
         self.reject_evidence_btn = QPushButton("Seçili Kanıtı Reddet")
+        self.reject_evidence_btn.setStyleSheet("padding: 6px 10px;")
         self.reject_evidence_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reject_evidence_btn.clicked.connect(lambda: self._emit_evidence_review(False))
         self.reject_evidence_btn.setEnabled(False)
         ev_foot.addWidget(self.reject_evidence_btn)
 
         self.confirm_impact_btn = QPushButton("Sistem Etkisi Doğrula (CVE)")
+        self.confirm_impact_btn.setStyleSheet("padding: 6px 10px;")
         self.confirm_impact_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.confirm_impact_btn.clicked.connect(self._emit_confirm_cve_impact)
         self.confirm_impact_btn.setEnabled(False)
         ev_foot.addWidget(self.confirm_impact_btn)
 
         self.jump_related_btn = QPushButton("İlişkili Olaya Git")
+        self.jump_related_btn.setStyleSheet("padding: 6px 10px;")
         self.jump_related_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.jump_related_btn.clicked.connect(self._jump_to_related_incident)
         self.jump_related_btn.setEnabled(False)
         ev_foot.addWidget(self.jump_related_btn)
+        ev_foot.addStretch(1)
         ev_l.addLayout(ev_foot)
 
-        self.detail_tabs.addTab(evidence_tab, escape_qt_mnemonic("IOC & CVE Kanıtları"))
+        self.evidence_scroll.setWidget(evidence_tab)
+        self.detail_tabs.addTab(self.evidence_scroll, escape_qt_mnemonic("IOC & CVE"))
 
         # Tab 3: Incident Audit Trail
         audit_tab = QWidget()
@@ -334,33 +415,112 @@ class AlertsPage(QWidget):
         au_l.addWidget(self.audit_table, 1)
         self.detail_tabs.addTab(audit_tab, "Denetim Geçmişi")
 
-        # Tab 4: Workflow — Tags, Triage Checklist & Analyst Notes
+        # Tab 4: PAKET 4F Case Management + Workflow (scrollable container prevents clipping at 980x660)
+        self.workflow_scroll = QScrollArea()
+        self.workflow_scroll.setWidgetResizable(True)
+        self.workflow_scroll.setFrameShape(QFrame.Shape.NoFrame)
         workflow_tab = QWidget()
         wf_l = QVBoxLayout(workflow_tab)
         wf_l.setContentsMargins(6, 6, 6, 6)
         wf_l.setSpacing(6)
 
-        tag_row = QHBoxLayout()
-        tag_row.setSpacing(6)
+        # Case Management bar (Status, Priority, Save — clean single row)
+        case_row = QHBoxLayout()
+        case_row.setSpacing(6)
+        self.case_status_label = QLabel("Vaka Durumu:")
+        self.case_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        case_row.addWidget(self.case_status_label)
+
+        self.case_status_combo = QComboBox()
+        for code, _key in _CASE_STATUS_OPTIONS:
+            self.case_status_combo.addItem(case_status_label_tr(code, lang="tr"), code)
+        self.case_status_combo.setEnabled(False)
+        case_row.addWidget(self.case_status_combo)
+
+        self.case_priority_label = QLabel("Öncelik:")
+        self.case_priority_label.setTextFormat(Qt.TextFormat.PlainText)
+        case_row.addWidget(self.case_priority_label)
+
+        self.case_priority_combo = QComboBox()
+        for code, _key in _CASE_PRIORITY_OPTIONS:
+            self.case_priority_combo.addItem(case_priority_label_tr(code, lang="tr"), code)
+        self.case_priority_combo.setEnabled(False)
+        case_row.addWidget(self.case_priority_combo)
+
+        self.save_case_btn = QPushButton("Vaka Kaydet")
+        self.save_case_btn.setProperty("variant", "primary")
+        self.save_case_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_case_btn.clicked.connect(self._emit_case_update)
+        self.save_case_btn.setEnabled(False)
+        case_row.addWidget(self.save_case_btn)
+        case_row.addStretch(1)
+        wf_l.addLayout(case_row)
+
+        # Structured Timestamped Analyst Notes (PAKET 4F — surfaced at top, visible without scrolling)
+        self.notes_section_label = QLabel("Analist Notları")
+        self.notes_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.notes_section_label.setProperty("role", "subtitle")
+        wf_l.addWidget(self.notes_section_label)
+
+        note_row = QHBoxLayout()
+        note_row.setSpacing(6)
+        self.note_input = QLineEdit()
+        self.note_input.setPlaceholderText("Analist notu ekle…")
+        note_row.addWidget(self.note_input, 1)
+        self.add_note_btn = QPushButton("Not Ekle")
+        self.add_note_btn.setProperty("variant", "primary")
+        self.add_note_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_note_btn.clicked.connect(self._emit_add_note)
+        self.add_note_btn.setEnabled(False)
+        note_row.addWidget(self.add_note_btn)
+        self.delete_note_btn = QPushButton("Seçili Notu Sil")
+        self.delete_note_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.delete_note_btn.clicked.connect(self._emit_delete_note)
+        self.delete_note_btn.setEnabled(False)
+        note_row.addWidget(self.delete_note_btn)
+        wf_l.addLayout(note_row)
+
+        self.notes_table = KalkanTableWidget(["Zaman", "Analist", "Not"])
+        self.notes_table.setColumnWidth(0, 130)
+        self.notes_table.setColumnWidth(1, 110)
+        self.notes_table.setMinimumHeight(96)
+        self.notes_table.itemSelectionChanged.connect(
+            lambda: self.delete_note_btn.setEnabled(bool(self._selected_record_id) and self.notes_table.currentRow() >= 0)
+        )
+        wf_l.addWidget(self.notes_table, 1)
+
+        # Unified Tags section (compact case_tags CSV + structured workflow tags)
+        tags_bar = QHBoxLayout()
+        tags_bar.setSpacing(6)
+        self.case_tags_label = QLabel("Vaka Etiketleri:")
+        self.case_tags_label.setTextFormat(Qt.TextFormat.PlainText)
+        tags_bar.addWidget(self.case_tags_label)
+
+        self.case_tags_input = QLineEdit()
+        self.case_tags_input.setPlaceholderText("Virgülle ayrılmış etiketler (ör. phishing, c2)…")
+        self.case_tags_input.setEnabled(False)
+        tags_bar.addWidget(self.case_tags_input, 1)
+
         self.tag_input = QLineEdit()
         self.tag_input.setPlaceholderText("Etiket ekle (ör. phishing, kritik-inceleme)…")
-        tag_row.addWidget(self.tag_input, 1)
+        tags_bar.addWidget(self.tag_input, 1)
         self.add_tag_btn = QPushButton("Etiket Ekle")
         self.add_tag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_tag_btn.clicked.connect(self._emit_add_tag)
         self.add_tag_btn.setEnabled(False)
-        tag_row.addWidget(self.add_tag_btn)
+        tags_bar.addWidget(self.add_tag_btn)
         self.remove_tag_btn = QPushButton("Seçili Etiketi Sil")
         self.remove_tag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_tag_btn.clicked.connect(self._emit_remove_tag)
         self.remove_tag_btn.setEnabled(False)
-        tag_row.addWidget(self.remove_tag_btn)
-        wf_l.addLayout(tag_row)
+        tags_bar.addWidget(self.remove_tag_btn)
+        wf_l.addLayout(tags_bar)
 
         self.tags_table = KalkanTableWidget(["Etiket", "Ekleyen", "Zaman"])
         self.tags_table.setColumnWidth(0, 160)
         self.tags_table.setColumnWidth(1, 110)
-        self.tags_table.setMaximumHeight(95)
+        self.tags_table.setMinimumHeight(82)
+        self.tags_table.setMaximumHeight(110)
         self.tags_table.itemSelectionChanged.connect(
             lambda: self.remove_tag_btn.setEnabled(bool(self._selected_record_id) and self.tags_table.currentRow() >= 0)
         )
@@ -387,25 +547,15 @@ class AlertsPage(QWidget):
         self.tasks_table.setColumnWidth(0, 100)
         self.tasks_table.setColumnWidth(1, 280)
         self.tasks_table.setColumnWidth(2, 110)
+        self.tasks_table.setMinimumHeight(86)
+        self.tasks_table.setMaximumHeight(120)
         self.tasks_table.itemSelectionChanged.connect(
             lambda: self.toggle_task_btn.setEnabled(bool(self._selected_record_id) and self.tasks_table.currentRow() >= 0)
         )
-        wf_l.addWidget(self.tasks_table, 1)
+        wf_l.addWidget(self.tasks_table)
 
-        note_row = QHBoxLayout()
-        note_row.setSpacing(6)
-        self.note_input = QLineEdit()
-        self.note_input.setPlaceholderText("Analist notu ekle…")
-        note_row.addWidget(self.note_input, 1)
-        self.add_note_btn = QPushButton("Not Ekle")
-        self.add_note_btn.setProperty("variant", "primary")
-        self.add_note_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_note_btn.clicked.connect(self._emit_add_note)
-        self.add_note_btn.setEnabled(False)
-        note_row.addWidget(self.add_note_btn)
-        wf_l.addLayout(note_row)
-
-        self.detail_tabs.addTab(workflow_tab, escape_qt_mnemonic("İş Akışı & Notlar"))
+        self.workflow_scroll.setWidget(workflow_tab)
+        self.detail_tabs.addTab(self.workflow_scroll, escape_qt_mnemonic("İş Akışı & Notlar"))
 
         # Tab 5: PAKET 3H — MITRE ATT&CK Mapping & Interactive SOC Playbook Checklist
         self.mitre_panel = MitrePlaybookPanel(tokens=self._tokens, parent=self)
@@ -482,46 +632,61 @@ class AlertsPage(QWidget):
         dw_l.addWidget(self.detail_tabs, 1)
         detail_wrap.setMinimumHeight(270)
 
-        # Contextual Action Bar for selected incident
-        act_row = QHBoxLayout()
-        act_row.setSpacing(10)
-        self.ack_btn = QPushButton("İnceleniyor İşaretle")
-        self.ack_btn.setProperty("variant", "primary")
-        self.ack_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.ack_btn.clicked.connect(lambda: self._emit_for_selected(self.acknowledge_requested))
-        act_row.addWidget(self.ack_btn)
+        # Single slim bottom action strip: 2 compact QMenu dropdown buttons (preserves backward-compatible action attrs)
+        bottom_bar = QHBoxLayout()
+        bottom_bar.setSpacing(10)
 
-        self.resolve_btn = QPushButton("Çözüldü Olarak Kapat")
-        self.resolve_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.resolve_btn.clicked.connect(lambda: self._emit_for_selected(self.resolve_requested))
-        act_row.addWidget(self.resolve_btn)
+        self.status_actions_btn = QPushButton(escape_qt_mnemonic("Durum İşlemleri"))
+        self.status_actions_btn.setProperty("variant", "primary")
+        self.status_actions_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.status_actions_menu = QMenu(self.status_actions_btn)
+        self.ack_btn = QAction(escape_qt_mnemonic("İnceleniyor İşaretle"), self.status_actions_menu)
+        self.ack_btn.triggered.connect(lambda: self._emit_for_selected(self.acknowledge_requested))
+        self.status_actions_menu.addAction(self.ack_btn)
 
-        self.mark_safe_btn = QPushButton("Yanlış Alarm / Beyaz Listeye Ekle")
-        self.mark_safe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.mark_safe_btn.clicked.connect(lambda: self._emit_for_selected(self.mark_safe_requested))
-        act_row.addWidget(self.mark_safe_btn)
+        self.resolve_btn = QAction(escape_qt_mnemonic("Çözüldü Olarak Kapat"), self.status_actions_menu)
+        self.resolve_btn.triggered.connect(lambda: self._emit_for_selected(self.resolve_requested))
+        self.status_actions_menu.addAction(self.resolve_btn)
 
-        act_row.addStretch(1)
-        dw_l.addLayout(act_row)
+        self.mark_safe_btn = QAction(escape_qt_mnemonic("Yanlış Alarm / Beyaz Listeye Ekle"), self.status_actions_menu)
+        self.mark_safe_btn.triggered.connect(lambda: self._emit_for_selected(self.mark_safe_requested))
+        self.status_actions_menu.addAction(self.mark_safe_btn)
 
-        # Compact Offline Report Export Row (zero horizontal clipping on ~1000px windows)
-        export_row = QHBoxLayout()
-        export_row.setSpacing(8)
-        self.export_html_btn = QPushButton(escape_qt_mnemonic("HTML Rapor Dışa Aktar"))
-        self.export_html_btn.setProperty("variant", "secondary")
-        self.export_html_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.status_actions_btn.setMenu(self.status_actions_menu)
+        bottom_bar.addWidget(self.status_actions_btn)
+
+        self.export_menu_btn = QPushButton(escape_qt_mnemonic("Dışa Aktar"))
+        self.export_menu_btn.setProperty("variant", "secondary")
+        self.export_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_menu_btn.setEnabled(False)
+        self.export_menu = QMenu(self.export_menu_btn)
+
+        self.export_html_btn = QAction(escape_qt_mnemonic("HTML Rapor Dışa Aktar"), self.export_menu)
         self.export_html_btn.setEnabled(False)
-        self.export_html_btn.clicked.connect(lambda: self.export_selected_report("html"))
-        export_row.addWidget(self.export_html_btn)
+        self.export_html_btn.triggered.connect(lambda: self.export_selected_report("html"))
+        self.export_menu.addAction(self.export_html_btn)
 
-        self.export_pdf_btn = QPushButton(escape_qt_mnemonic("PDF Rapor Dışa Aktar"))
-        self.export_pdf_btn.setProperty("variant", "secondary")
-        self.export_pdf_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_pdf_btn = QAction(escape_qt_mnemonic("PDF Rapor Dışa Aktar"), self.export_menu)
         self.export_pdf_btn.setEnabled(False)
-        self.export_pdf_btn.clicked.connect(lambda: self.export_selected_report("pdf"))
-        export_row.addWidget(self.export_pdf_btn)
-        export_row.addStretch(1)
-        dw_l.addLayout(export_row)
+        self.export_pdf_btn.triggered.connect(lambda: self.export_selected_report("pdf"))
+        self.export_menu.addAction(self.export_pdf_btn)
+
+        self.export_menu.addSeparator()
+
+        self.export_stix_btn = QAction(escape_qt_mnemonic("STIX 2.1 JSON Dışa Aktar"), self.export_menu)
+        self.export_stix_btn.setEnabled(False)
+        self.export_stix_btn.triggered.connect(lambda: self.export_selected_stix())
+        self.export_menu.addAction(self.export_stix_btn)
+
+        self.export_bundle_btn = QAction(escape_qt_mnemonic("Vaka Paketi (.zip) Dışa Aktar"), self.export_menu)
+        self.export_bundle_btn.setEnabled(False)
+        self.export_bundle_btn.triggered.connect(lambda: self.export_selected_case_bundle())
+        self.export_menu.addAction(self.export_bundle_btn)
+
+        self.export_menu_btn.setMenu(self.export_menu)
+        bottom_bar.addWidget(self.export_menu_btn)
+        bottom_bar.addStretch(1)
+        dw_l.addLayout(bottom_bar)
 
         self.splitter.addWidget(detail_wrap)
         self.splitter.setStretchFactor(0, 1)
@@ -550,6 +715,14 @@ class AlertsPage(QWidget):
     def closeEvent(self, event) -> None:  # noqa: N802
         self.stop_timers()
         super().closeEvent(event)
+
+    def _on_case_filters_changed(self) -> None:
+        self._active_case_status_filter = str(self.case_status_filter_combo.currentData() or "").strip().lower()
+        self._active_case_priority_filter = str(self.case_priority_filter_combo.currentData() or "").strip().lower()
+        preserved_timeline = self._last_timeline
+        self._render_table()
+        if self._last_timeline is None and preserved_timeline is not None:
+            self._last_timeline = preserved_timeline
 
     def _set_filter(self, key: str) -> None:
         self._search_debounce_timer.stop()
@@ -581,6 +754,33 @@ class AlertsPage(QWidget):
         if self._last_timeline is None and preserved_timeline is not None:
             self._last_timeline = preserved_timeline
 
+    @staticmethod
+    def _derive_record_case_status(rec: dict[str, Any]) -> str:
+        raw = str(rec.get("case_status") or "").strip().lower()
+        if raw in {"open", "investigating", "contained", "closed", "false_positive"}:
+            return raw
+        st = str(rec.get("status_code", "NEW")).upper()
+        return {
+            "NEW": "open",
+            "INVESTIGATING": "investigating",
+            "RESOLVED": "closed",
+            "FALSE_POSITIVE": "false_positive",
+        }.get(st, "open")
+
+    @staticmethod
+    def _derive_record_case_priority(rec: dict[str, Any]) -> str:
+        raw = str(rec.get("case_priority") or "").strip().lower()
+        if raw in {"low", "medium", "high", "critical"}:
+            return raw
+        lvl = str(rec.get("risk_level", "MEDIUM")).upper()
+        return {
+            "CRITICAL": "critical",
+            "HIGH": "high",
+            "MEDIUM": "medium",
+            "LOW": "low",
+            "SAFE": "low",
+        }.get(lvl, "medium")
+
     def _render_table(self) -> None:
         query = self.search_input.text().strip()
         lang = self._i18n.language if self._i18n is not None else "tr"
@@ -593,9 +793,17 @@ class AlertsPage(QWidget):
                 st_code = str(rec.get("status_code", "NEW")).upper()
                 if self._active_filter != "ALL" and st_code != self._active_filter:
                     continue
+                c_status = self._derive_record_case_status(rec)
+                c_priority = self._derive_record_case_priority(rec)
+                if self._active_case_status_filter and c_status != self._active_case_status_filter:
+                    continue
+                if self._active_case_priority_filter and c_priority != self._active_case_priority_filter:
+                    continue
                 risk_lvl = str(rec.get("risk_level", ""))
                 risk_tr = risk_level_label_tr(risk_lvl, lang=lang)
-                st_tr = incident_status_label_tr(st_code, lang=lang)
+                st_tr = case_status_label_tr(c_status, lang=lang)
+                prio_tr = case_priority_label_tr(c_priority, lang=lang)
+                c_tags = " ".join(str(t) for t in (rec.get("case_tags") or []))
                 if query:
                     if not matches_search_query(
                         query,
@@ -606,7 +814,11 @@ class AlertsPage(QWidget):
                         rec.get("source", ""),
                         rec.get("summary", ""),
                         st_code,
+                        c_status,
                         st_tr,
+                        c_priority,
+                        prio_tr,
+                        c_tags,
                     ):
                         continue
                 row = self.table.rowCount()
@@ -619,6 +831,7 @@ class AlertsPage(QWidget):
                 self.table.setItem(row, 2, QTableWidgetItem(str(rec.get("source", ""))))
                 self.table.setItem(row, 3, QTableWidgetItem(str(rec.get("summary", ""))))
                 self.table.setItem(row, 4, QTableWidgetItem(st_tr))
+                self.table.setItem(row, 5, QTableWidgetItem(prio_tr))
                 if prev_selected_id and rec_id == prev_selected_id:
                     matched_selected_row = row
 
@@ -644,6 +857,8 @@ class AlertsPage(QWidget):
             self.ack_btn.setEnabled(False)
             self.resolve_btn.setEnabled(False)
             self.mark_safe_btn.setEnabled(False)
+            self.status_actions_btn.setEnabled(False)
+            self.export_menu_btn.setEnabled(False)
             return
         st = status_code.upper()
         if st == "NEW":
@@ -663,6 +878,10 @@ class AlertsPage(QWidget):
             self.ack_btn.setEnabled(False)
             self.resolve_btn.setEnabled(False)
             self.mark_safe_btn.setEnabled(False)
+        self.status_actions_btn.setEnabled(
+            self.ack_btn.isEnabled() or self.resolve_btn.isEnabled() or self.mark_safe_btn.isEnabled()
+        )
+        self.export_menu_btn.setEnabled(True)
 
     def _on_selection_changed(self) -> None:
         rec_id = self.selected_record_id()
@@ -701,12 +920,43 @@ class AlertsPage(QWidget):
         self.add_tag_btn.setEnabled(True)
         self.add_task_btn.setEnabled(True)
         self.add_note_btn.setEnabled(True)
+        self.case_status_combo.setEnabled(True)
+        self.case_priority_combo.setEnabled(True)
+        self.case_tags_input.setEnabled(True)
+        self.save_case_btn.setEnabled(True)
+
+        c_status = self._derive_record_case_status(rec)
+        c_priority = self._derive_record_case_priority(rec)
+        c_tags = list(rec.get("case_tags") or [])
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        self.case_status_combo.blockSignals(True)
+        self.case_priority_combo.blockSignals(True)
+        try:
+            st_idx = self.case_status_combo.findData(c_status)
+            if st_idx >= 0:
+                self.case_status_combo.setCurrentIndex(st_idx)
+            pr_idx = self.case_priority_combo.findData(c_priority)
+            if pr_idx >= 0:
+                self.case_priority_combo.setCurrentIndex(pr_idx)
+            self.case_tags_input.setText(", ".join(c_tags))
+        finally:
+            self.case_status_combo.blockSignals(False)
+            self.case_priority_combo.blockSignals(False)
+
         related = ", ".join(rec.get("related_ids") or [])
-        meta = f"Olay: {rec.get('id')} · Kaynak: {rec.get('source')} · Durum: {incident_status_label_tr(str(rec.get('status_code','')))}"
+        meta = (
+            f"{self._tr('alerts.meta_incident', 'Olay')}: {rec.get('id')} · "
+            f"{self._tr('alerts.meta_source', 'Kaynak')}: {rec.get('source')} · "
+            f"{self._tr('alerts.meta_status', 'Durum')}: {incident_status_label_tr(str(rec.get('status_code', '')))} · "
+            f"{self._tr('alerts.meta_case', 'Vaka')}: {case_status_label_tr(c_status, lang=lang)} · "
+            f"{self._tr('alerts.meta_priority', 'Öncelik')}: {case_priority_label_tr(c_priority, lang=lang)}"
+        )
+        if c_tags:
+            meta += f" · {self._tr('alerts.meta_tags', 'Etiketler')}: {', '.join(c_tags)}"
         if related:
-            meta += f" · İlişkili Olaylar: {related}"
+            meta += f" · {self._tr('alerts.meta_related', 'İlişkili Olaylar')}: {related}"
         if rec.get("analyst_notes"):
-            meta += f"\nAnalist Notları: {rec.get('analyst_notes')}"
+            meta += f"\n{self._tr('alerts.meta_notes', 'Analist Notları')}: {rec.get('analyst_notes')}"
         self.detail_card.set_result(rec.get("result") or {}, meta_header=meta)
         initial_matches = self._mitre_mapper.map_incident(rec)
         self._last_ioc_links = []
@@ -716,6 +966,8 @@ class AlertsPage(QWidget):
         self._rebuild_incident_graph(rec, ioc_links=[], mitre_matches=initial_matches)
         self.export_html_btn.setEnabled(True)
         self.export_pdf_btn.setEnabled(True)
+        self.export_stix_btn.setEnabled(True)
+        self.export_bundle_btn.setEnabled(True)
         self.incident_selected.emit(rec_id)
 
     def set_demo_mode(self, active: bool) -> None:
@@ -813,6 +1065,118 @@ class AlertsPage(QWidget):
             )
             return None
 
+    def export_selected_stix(self, *, file_path: str | None = None) -> Path | None:
+        """Export the selected incident as a validated OASIS STIX 2.1 JSON bundle."""
+        if not self._selected_record_id:
+            self.export_feedback.emit(
+                self._tr("report.no_selection", "Rapor dışa aktarmak için önce bir olay seçin."),
+                "info",
+            )
+            return None
+        rec = next((r for r in self._records if str(r.get("id", "")) == self._selected_record_id), None)
+        if rec is None:
+            return None
+
+        default_name = sanitize_archive_filename(
+            f"kalkan_stix21_{rec.get('id', 'incident')}.json",
+            fallback="kalkan_stix21_incident.json",
+        )
+        target = file_path
+        if not target:
+            dlg_title = self._tr("report.dialog_title_stix", "STIX 2.1 JSON Paketini Kaydet")
+            picked, _ = QFileDialog.getSaveFileName(self, dlg_title, default_name, "STIX 2.1 JSON (*.json)")
+            if not picked:
+                return None
+            target = picked
+
+        try:
+            tl_entries = (
+                [e.to_dict() for e in self._last_timeline.entries]
+                if self._last_timeline is not None
+                else []
+            )
+            bundle = self._stix_exporter.build_bundle(
+                rec,
+                ioc_links=self._last_ioc_links,
+                notes=self._last_notes,
+                cve_links=self._last_cve_links,
+                timeline_entries=tl_entries,
+                demo_mode=self._demo_mode,
+            )
+            out_path = self._stix_exporter.export_json(target, bundle)
+            self.export_feedback.emit(
+                self._tr("report.stix_export_success", "STIX 2.1 paketi kaydedildi: {path}", path=str(out_path)),
+                "success",
+            )
+            return out_path
+        except Exception as exc:
+            self.export_feedback.emit(
+                self._tr(
+                    "report.export_error",
+                    "Rapor dışa aktarılamadı: {error}",
+                    error=sanitize_ui_text(str(exc), max_len=160),
+                ),
+                "warning",
+            )
+            return None
+
+    def export_selected_case_bundle(self, *, file_path: str | None = None) -> Path | None:
+        """Export the selected incident as a verifiable `.zip` Case Bundle with SHA-256 manifest."""
+        report_data = self.build_current_report_data()
+        if report_data is None:
+            self.export_feedback.emit(
+                self._tr("report.no_selection", "Rapor dışa aktarmak için önce bir olay seçin."),
+                "info",
+            )
+            return None
+        rec = next((r for r in self._records if str(r.get("id", "")) == self._selected_record_id), None)
+        if rec is None:
+            return None
+
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        default_name = sanitize_archive_filename(
+            f"kalkan_case_bundle_{report_data.incident_id}.zip",
+            fallback="kalkan_case_bundle.zip",
+        )
+        target = file_path
+        if not target:
+            dlg_title = self._tr("report.dialog_title_bundle", "Vaka Paketini (.zip) Kaydet")
+            picked, _ = QFileDialog.getSaveFileName(self, dlg_title, default_name, "ZIP (*.zip)")
+            if not picked:
+                return None
+            target = picked
+
+        try:
+            out_path = self._case_bundle_exporter.export_case_bundle(
+                target,
+                incident=rec,
+                report_data=report_data,
+                ioc_links=self._last_ioc_links,
+                cve_links=self._last_cve_links,
+                notes=self._last_notes,
+                case_audit_log=self._last_case_audit_log,
+                tags=self._last_tags,
+                tasks=self._last_tasks,
+                timeline=self._last_timeline,
+                lang=lang,
+                demo_mode=self._demo_mode,
+            )
+            self.export_feedback.emit(
+                self._tr("report.bundle_export_success", "Vaka paketi (.zip) kaydedildi: {path}", path=str(out_path)),
+                "success",
+            )
+            return out_path
+        except Exception as exc:
+            self.export_feedback.emit(
+                self._tr(
+                    "report.export_error",
+                    "Rapor dışa aktarılamadı: {error}",
+                    error=sanitize_ui_text(str(exc), max_len=160),
+                ),
+                "warning",
+            )
+            return None
+
     def _update_mitre_tab_title(self, count: int) -> None:
         if self._i18n is not None:
             raw = (
@@ -848,9 +1212,16 @@ class AlertsPage(QWidget):
         self.add_task_btn.setEnabled(False)
         self.toggle_task_btn.setEnabled(False)
         self.add_note_btn.setEnabled(False)
+        self.delete_note_btn.setEnabled(False)
+        self.case_status_combo.setEnabled(False)
+        self.case_priority_combo.setEnabled(False)
+        self.case_tags_input.setEnabled(False)
+        self.save_case_btn.setEnabled(False)
+        self.case_tags_input.clear()
         self.tag_input.clear()
         self.task_input.clear()
         self.note_input.clear()
+        self._last_notes = []
         for tbl in (
             self.ioc_evidence_table,
             self.ioc_local_feed_table,
@@ -859,6 +1230,7 @@ class AlertsPage(QWidget):
             self.audit_table,
             self.tags_table,
             self.tasks_table,
+            self.notes_table,
         ):
             tbl.blockSignals(True)
             try:
@@ -869,11 +1241,17 @@ class AlertsPage(QWidget):
         self.mitre_panel.clear()
         self._update_mitre_tab_title(0)
         self._last_ioc_links = []
+        self._last_cve_links = []
+        self._last_tags = []
+        self._last_tasks = []
+        self._last_case_audit_log = []
         self._last_mitre_matches = []
         self._last_graph_data = None
         self.graph_view.clear()
         self.export_html_btn.setEnabled(False)
         self.export_pdf_btn.setEnabled(False)
+        self.export_stix_btn.setEnabled(False)
+        self.export_bundle_btn.setEnabled(False)
         self.detail_tabs.setTabText(2, escape_qt_mnemonic(self._tr("alerts.tab_audit", "Denetim Geçmişi")))
         self.detail_tabs.setTabText(3, escape_qt_mnemonic(self._tr("alerts.tab_workflow", "İş Akışı & Notlar")))
         self._last_timeline = None
@@ -932,11 +1310,18 @@ class AlertsPage(QWidget):
         audit_logs: list[dict[str, Any]],
         tags: list[dict[str, Any]] = (),
         tasks: list[dict[str, Any]] = (),
+        notes: list[dict[str, Any]] = (),
+        case_audit_log: list[dict[str, Any]] = (),
         playbook_progress: dict[tuple[str, str], bool] | None = None,
     ) -> None:
         """Populate on-demand IOC/CVE evidence, audit history, workflow, and MITRE/Playbook state."""
         if not incident_id or incident_id != self._selected_record_id:
             return
+        self._last_cve_links = list(cve_links or [])
+        self._last_audit_logs = list(audit_logs or [])
+        self._last_tags = list(tags or [])
+        self._last_tasks = list(tasks or [])
+        self._last_case_audit_log = list(case_audit_log or [])
         rec = next((r for r in self._records if str(r.get("id", "")) == incident_id), None)
         if rec is not None:
             matches = self._mitre_mapper.map_incident(rec, ioc_links=ioc_links)
@@ -947,6 +1332,8 @@ class AlertsPage(QWidget):
             self._rebuild_incident_graph(rec, ioc_links=self._last_ioc_links, mitre_matches=matches)
             self.export_html_btn.setEnabled(True)
             self.export_pdf_btn.setEnabled(True)
+            self.export_stix_btn.setEnabled(True)
+            self.export_bundle_btn.setEnabled(True)
 
         self._selected_evidence = None
         self._selected_evidence_other_ids = []
@@ -1124,8 +1511,12 @@ class AlertsPage(QWidget):
         finally:
             self.tasks_table.blockSignals(False)
 
+        # Populate Structured Analyst Notes table (PAKET 4F)
+        self._last_notes = list(notes or [])
+        self._render_notes_table()
+
         ev_total = len(ioc_links) + len(cve_links)
-        wf_total = len(tags) + len(tasks)
+        wf_total = len(tags) + len(tasks) + len(self._last_notes)
         ev_lbl = self._tr("alerts.tab_evidence", "IOC & CVE Kanıtları")
         au_lbl = self._tr("alerts.tab_audit", "Denetim Geçmişi")
         wf_lbl = self._tr("alerts.tab_workflow", "İş Akışı & Notlar")
@@ -1440,12 +1831,25 @@ class AlertsPage(QWidget):
                 self._render_detail_for_id(target)
                 return True
         # If hidden by active filter/search, reset to ALL and retry once
-        if self._active_filter != "ALL" or self.search_input.text().strip():
+        if (
+            self._active_filter != "ALL"
+            or self._active_case_status_filter
+            or self._active_case_priority_filter
+            or self.search_input.text().strip()
+        ):
             self.search_input.blockSignals(True)
+            self.case_status_filter_combo.blockSignals(True)
+            self.case_priority_filter_combo.blockSignals(True)
             try:
                 self.search_input.clear()
+                self.case_status_filter_combo.setCurrentIndex(0)
+                self.case_priority_filter_combo.setCurrentIndex(0)
+                self._active_case_status_filter = ""
+                self._active_case_priority_filter = ""
             finally:
                 self.search_input.blockSignals(False)
+                self.case_status_filter_combo.blockSignals(False)
+                self.case_priority_filter_combo.blockSignals(False)
             self._set_filter("ALL")
             for row in range(self.table.rowCount()):
                 item = self.table.item(row, 0)
@@ -1501,6 +1905,34 @@ class AlertsPage(QWidget):
         task_id, current_done = item.data(Qt.ItemDataRole.UserRole)
         self.toggle_task_requested.emit(int(task_id), not bool(current_done))
 
+    def _render_notes_table(self) -> None:
+        self.notes_table.blockSignals(True)
+        try:
+            self.notes_table.setRowCount(0)
+            for note in self._last_notes:
+                row = self.notes_table.rowCount()
+                self.notes_table.insertRow(row)
+                ts_item = QTableWidgetItem(format_timestamp_tr(str(note.get("created_at", ""))))
+                ts_item.setData(Qt.ItemDataRole.UserRole, int(note.get("id", 0)))
+                self.notes_table.setItem(row, 0, ts_item)
+                author_safe = sanitize_ui_text(note.get("author", "analyst"), max_len=60)
+                self.notes_table.setItem(row, 1, QTableWidgetItem(author_safe))
+                body_safe = sanitize_ui_text(note.get("body", ""), max_len=360)
+                body_item = QTableWidgetItem(elide_text(body_safe, 110))
+                body_item.setToolTip(plain_tooltip_text(body_safe))
+                self.notes_table.setItem(row, 2, body_item)
+        finally:
+            self.notes_table.blockSignals(False)
+        self.delete_note_btn.setEnabled(False)
+
+    def _emit_case_update(self) -> None:
+        if not self._selected_record_id:
+            return
+        status_val = str(self.case_status_combo.currentData() or "open")
+        prio_val = str(self.case_priority_combo.currentData() or "medium")
+        tags_val = self.case_tags_input.text().strip()
+        self.case_update_requested.emit(self._selected_record_id, status_val, prio_val, tags_val)
+
     def _emit_add_note(self) -> None:
         if not self._selected_record_id:
             return
@@ -1509,6 +1941,19 @@ class AlertsPage(QWidget):
             return
         self.note_input.clear()
         self.add_note_requested.emit(self._selected_record_id, note)
+
+    def _emit_delete_note(self) -> None:
+        if not self._selected_record_id:
+            return
+        row = self.notes_table.currentRow()
+        if row < 0:
+            return
+        item = self.notes_table.item(row, 0)
+        if item is None or item.data(Qt.ItemDataRole.UserRole) is None:
+            return
+        note_id = int(item.data(Qt.ItemDataRole.UserRole))
+        if note_id > 0:
+            self.delete_note_requested.emit(self._selected_record_id, note_id)
 
     def _on_row_clicked(self, row: int, _col: int) -> None:
         item = self.table.item(row, 0)
@@ -1534,13 +1979,69 @@ class AlertsPage(QWidget):
             i18n.tr("alerts.col_source"),
             i18n.tr("alerts.col_summary"),
             i18n.tr("alerts.col_status"),
+            i18n.tr("case.col_priority"),
         ])
 
-        # Detail tabs (all escaped for Qt mnemonic &)
+        # Preserve case filter combo selections during retranslation
+        lang = i18n.language
+        sel_cf_status = str(self.case_status_filter_combo.currentData() or "")
+        sel_cf_prio = str(self.case_priority_filter_combo.currentData() or "")
+        sel_case_status = str(self.case_status_combo.currentData() or "open")
+        sel_case_prio = str(self.case_priority_combo.currentData() or "medium")
+
+        for combo, all_key, options, label_fn, current_val in (
+            (self.case_status_filter_combo, "case.filter_status_all", _CASE_STATUS_OPTIONS, case_status_label_tr, sel_cf_status),
+            (self.case_priority_filter_combo, "case.filter_priority_all", _CASE_PRIORITY_OPTIONS, case_priority_label_tr, sel_cf_prio),
+        ):
+            combo.blockSignals(True)
+            try:
+                combo.clear()
+                combo.addItem(i18n.tr(all_key), "")
+                for code, _k in options:
+                    combo.addItem(label_fn(code, lang=lang), code)
+                idx = combo.findData(current_val)
+                combo.setCurrentIndex(idx if idx >= 0 else 0)
+            finally:
+                combo.blockSignals(False)
+
+        for combo, options, label_fn, current_val in (
+            (self.case_status_combo, _CASE_STATUS_OPTIONS, case_status_label_tr, sel_case_status),
+            (self.case_priority_combo, _CASE_PRIORITY_OPTIONS, case_priority_label_tr, sel_case_prio),
+        ):
+            combo.blockSignals(True)
+            try:
+                combo.clear()
+                for code, _k in options:
+                    combo.addItem(label_fn(code, lang=lang), code)
+                idx = combo.findData(current_val)
+                combo.setCurrentIndex(idx if idx >= 0 else 0)
+            finally:
+                combo.blockSignals(False)
+
+        self.case_status_label.setText(i18n.tr("case.label_status"))
+        self.case_priority_label.setText(i18n.tr("case.label_priority"))
+        self.case_tags_label.setText(i18n.tr("case.label_tags"))
+        self.case_tags_input.setPlaceholderText(i18n.tr("case.tags_placeholder"))
+        self.save_case_btn.setText(escape_qt_mnemonic(i18n.tr("case.btn_save")))
+        self.notes_section_label.setText(i18n.tr("case.notes_title"))
+        self.notes_table.setHorizontalHeaderLabels([
+            i18n.tr("alerts.col_time"),
+            i18n.tr("case.col_author"),
+            i18n.tr("case.col_note"),
+        ])
+        self.delete_note_btn.setText(escape_qt_mnemonic(i18n.tr("case.btn_delete_note")))
+
+        # Detail tabs (all escaped for Qt mnemonic &, preserving active item counts)
         self.detail_tabs.setTabText(0, escape_qt_mnemonic(i18n.tr("alerts.tab_overview")))
-        self.detail_tabs.setTabText(1, escape_qt_mnemonic(i18n.tr("alerts.tab_evidence")))
-        self.detail_tabs.setTabText(2, escape_qt_mnemonic(i18n.tr("alerts.tab_audit")))
-        self.detail_tabs.setTabText(3, escape_qt_mnemonic(i18n.tr("alerts.tab_workflow")))
+        ev_total = len(self._last_ioc_links) + len(self._last_cve_links)
+        au_total = len(self._last_audit_logs)
+        wf_total = len(self._last_tags) + len(self._last_tasks) + len(self._last_notes)
+        ev_lbl = i18n.tr("alerts.tab_evidence")
+        au_lbl = i18n.tr("alerts.tab_audit")
+        wf_lbl = i18n.tr("alerts.tab_workflow")
+        self.detail_tabs.setTabText(1, escape_qt_mnemonic(f"{ev_lbl} ({ev_total})" if ev_total else ev_lbl))
+        self.detail_tabs.setTabText(2, escape_qt_mnemonic(f"{au_lbl} ({au_total})" if au_total else au_lbl))
+        self.detail_tabs.setTabText(3, escape_qt_mnemonic(f"{wf_lbl} ({wf_total})" if wf_total else wf_lbl))
         self._update_mitre_tab_title(len(self.mitre_panel.matched_technique_ids))
         self.detail_tabs.setTabText(5, escape_qt_mnemonic(i18n.tr("graph.tab_title")))
 
@@ -1622,12 +2123,16 @@ class AlertsPage(QWidget):
         self.note_input.setPlaceholderText(i18n.tr("alerts.note_placeholder"))
         self.add_note_btn.setText(escape_qt_mnemonic(i18n.tr("alerts.btn_add_note")))
 
-        # Action & Export buttons
+        # Action & Export dropdown menus + items
+        self.status_actions_btn.setText(escape_qt_mnemonic(i18n.tr("alerts.btn_status_actions")))
+        self.export_menu_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_menu")))
         self.ack_btn.setText(escape_qt_mnemonic(i18n.tr("alerts.btn_ack")))
         self.resolve_btn.setText(escape_qt_mnemonic(i18n.tr("alerts.btn_resolve")))
         self.mark_safe_btn.setText(escape_qt_mnemonic(i18n.tr("alerts.btn_mark_safe")))
         self.export_html_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_html")))
         self.export_pdf_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_pdf")))
+        self.export_stix_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_stix")))
+        self.export_bundle_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_bundle")))
 
         # Refresh filter pill texts with counts & re-render table preserving selection
         counts = {"ALL": len(self._records), "NEW": 0, "INVESTIGATING": 0, "RESOLVED": 0, "FALSE_POSITIVE": 0}
@@ -1640,9 +2145,38 @@ class AlertsPage(QWidget):
             lbl = i18n.tr(f"alerts.filter_{key}")
             self._filter_buttons[key].setText(escape_qt_mnemonic(f"{lbl} ({cnt})" if cnt else lbl))
         preserved_timeline = self._last_timeline
+        preserved_notes = list(self._last_notes)
+        preserved_ioc_links = list(self._last_ioc_links)
+        preserved_cve_links = list(self._last_cve_links)
+        preserved_audit_logs = list(self._last_audit_logs)
+        preserved_tags = list(self._last_tags)
+        preserved_tasks = list(self._last_tasks)
         self._render_table()
         if self._last_timeline is None and preserved_timeline is not None:
             self._last_timeline = preserved_timeline
+        if not self._last_ioc_links and preserved_ioc_links:
+            self._last_ioc_links = preserved_ioc_links
+        if not self._last_cve_links and preserved_cve_links:
+            self._last_cve_links = preserved_cve_links
+        if not self._last_audit_logs and preserved_audit_logs:
+            self._last_audit_logs = preserved_audit_logs
+        if not self._last_tags and preserved_tags:
+            self._last_tags = preserved_tags
+        if not self._last_tasks and preserved_tasks:
+            self._last_tasks = preserved_tasks
+        if not self._last_notes and preserved_notes:
+            self._last_notes = preserved_notes
+            self._render_notes_table()
+
+        ev_total = len(self._last_ioc_links) + len(self._last_cve_links)
+        au_total = len(self._last_audit_logs)
+        wf_total = len(self._last_tags) + len(self._last_tasks) + len(self._last_notes)
+        ev_lbl = i18n.tr("alerts.tab_evidence")
+        au_lbl = i18n.tr("alerts.tab_audit")
+        wf_lbl = i18n.tr("alerts.tab_workflow")
+        self.detail_tabs.setTabText(1, escape_qt_mnemonic(f"{ev_lbl} ({ev_total})" if ev_total else ev_lbl))
+        self.detail_tabs.setTabText(2, escape_qt_mnemonic(f"{au_lbl} ({au_total})" if au_total else au_lbl))
+        self.detail_tabs.setTabText(3, escape_qt_mnemonic(f"{wf_lbl} ({wf_total})" if wf_total else wf_lbl))
 
         self.mitre_panel.retranslate_ui(i18n)
         if self._selected_record_id:
@@ -1676,6 +2210,7 @@ class AlertsPage(QWidget):
         self.audit_table.apply_theme(tokens)
         self.tags_table.apply_theme(tokens)
         self.tasks_table.apply_theme(tokens)
+        self.notes_table.apply_theme(tokens)
         self.mitre_panel.apply_theme(tokens)
         self.graph_view.apply_theme(tokens)
         self.timeline_table.apply_theme(tokens)

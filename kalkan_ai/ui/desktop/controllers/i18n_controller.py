@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import warnings
 from PySide6.QtCore import QObject, Signal
 
 from kalkan_ai.core.i18n import DEFAULT_LANGUAGE, I18nManager
@@ -88,7 +89,9 @@ class I18nController(QObject):
     def disconnect_all(self) -> None:
         """Safely disconnect all receivers from language_changed during window teardown."""
         try:
-            self.language_changed.disconnect()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                self.language_changed.disconnect()
         except (RuntimeError, TypeError):
             pass
 

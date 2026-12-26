@@ -9,6 +9,15 @@ from kalkan_ai.services.analysis_service import (
     match_allowlist,
 )
 from kalkan_ai.services.demo_seed_service import DemoSeedService, DemoSeedSummary
+from kalkan_ai.services.local_rag_index import (
+    DEFAULT_MAX_RAG_CONTEXT_CHARS,
+    DEFAULT_RAG_TOP_K,
+    LocalRagIndex,
+    RagHit,
+    RagIndexStats,
+    build_untrusted_rag_context,
+    sanitize_fts5_query,
+)
 from kalkan_ai.services.notification_service import NotificationPayload, NotificationService
 from kalkan_ai.services.reporting_service import ReportingService
 from kalkan_ai.services.timeline_correlator import (

@@ -383,9 +383,9 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border-bottom: 0px;
             border-top-left-radius: 10px;
             border-top-right-radius: 10px;
-            padding: 8px 16px;
-            margin-right: 4px;
-            font-size: 13px;
+            padding: 7px 10px;
+            margin-right: 3px;
+            font-size: 12.5px;
             font-weight: 600;
         }}
         QTabBar::tab:hover {{

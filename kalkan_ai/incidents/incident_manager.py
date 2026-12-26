@@ -21,7 +21,13 @@ from kalkan_ai.core.schemas import (
 from kalkan_ai.database.repositories.analysis_repo import AnalysisRepository
 from kalkan_ai.database.repositories.cve_repo import CveRepository
 from kalkan_ai.database.repositories.email_repo import EmailRepository
-from kalkan_ai.database.repositories.incident_repo import IncidentRepository
+from kalkan_ai.database.repositories.incident_repo import (
+    IncidentRepository,
+    normalize_case_tags,
+    sanitize_note_body,
+    validate_case_priority,
+    validate_case_status,
+)
 from kalkan_ai.incidents.correlation_engine import CorrelationEngine, CorrelationSummary
 
 ALLOWED_INCIDENT_TRANSITIONS: dict[IncidentStatus, frozenset[IncidentStatus]] = {
@@ -274,14 +280,20 @@ class IncidentManager:
             return updated
 
     def add_note(self, incident_id: str, note: str, *, actor: str = "analyst") -> IncidentRecord:
-        """Append a timestamped analyst note without changing incident status."""
-        cleaned = (note or "").strip()
+        """Append a timestamped analyst note without changing incident status (also persists into incident_notes)."""
+        cleaned = sanitize_note_body(note)
         if not cleaned:
             raise ValueError("Analist notu boş olamaz.")
         existing = self.incident_repo.get(incident_id)
         if existing is None:
             raise KeyError(f"Olay bulunamadı: {incident_id}")
-        return self.transition_status(incident_id, existing.status, analyst_notes=cleaned, actor=actor)
+        with self.incident_repo.db.transaction():
+            updated = self.transition_status(incident_id, existing.status, analyst_notes=cleaned, actor=actor)
+            with self.incident_repo.db.connection() as conn:
+                has_notes_tbl = self.incident_repo._has_table(conn, "incident_notes")
+            if has_notes_tbl:
+                self.incident_repo.add_incident_note(incident_id, cleaned, author=actor)
+            return updated
 
     def mark_false_positive(
         self,
@@ -548,6 +560,189 @@ class IncidentManager:
                 actor=safe_actor,
             )
             return updated
+
+    # ------------------------------------------------------------------
+    # PAKET 4F — Case Management Service Layer (Status, Priority, Tags, Notes, Audit)
+    # ------------------------------------------------------------------
+    def update_case_status(
+        self,
+        incident_id: str,
+        case_status: str,
+        *,
+        actor: str = "analyst",
+    ) -> IncidentRecord:
+        """Validate and transition case_status atomically with both case_audit_log and audit_logs."""
+        norm = validate_case_status(case_status)
+        safe_actor = redact_sensitive_preview(actor or "analyst", max_len=80) or "analyst"
+        with self.incident_repo.db.transaction():
+            existing = self.incident_repo.get(incident_id)
+            if existing is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            updated = self.incident_repo.update_case_status(incident_id, norm, actor=safe_actor)
+            if updated is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            if existing.case_status != updated.case_status:
+                self._audit(
+                    "case_status_changed",
+                    incident_id,
+                    {"from": existing.case_status, "to": updated.case_status},
+                    actor=safe_actor,
+                )
+            return updated
+
+    def update_case_priority(
+        self,
+        incident_id: str,
+        case_priority: str,
+        *,
+        actor: str = "analyst",
+    ) -> IncidentRecord:
+        """Validate and update case_priority atomically with audit trail."""
+        norm = validate_case_priority(case_priority)
+        safe_actor = redact_sensitive_preview(actor or "analyst", max_len=80) or "analyst"
+        with self.incident_repo.db.transaction():
+            existing = self.incident_repo.get(incident_id)
+            if existing is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            updated = self.incident_repo.update_case_priority(incident_id, norm, actor=safe_actor)
+            if updated is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            if existing.case_priority != updated.case_priority:
+                self._audit(
+                    "case_priority_changed",
+                    incident_id,
+                    {"from": existing.case_priority, "to": updated.case_priority},
+                    actor=safe_actor,
+                )
+            return updated
+
+    def update_case_tags(
+        self,
+        incident_id: str,
+        tags: str | list[str] | tuple[str, ...] | set[str],
+        *,
+        actor: str = "analyst",
+    ) -> IncidentRecord:
+        """Normalize and persist case_tags atomically with audit trail."""
+        norm_tags = normalize_case_tags(tags)
+        safe_actor = redact_sensitive_preview(actor or "analyst", max_len=80) or "analyst"
+        with self.incident_repo.db.transaction():
+            existing = self.incident_repo.get(incident_id)
+            if existing is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            updated = self.incident_repo.update_case_tags(incident_id, norm_tags, actor=safe_actor)
+            if updated is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            if existing.case_tags != updated.case_tags:
+                self._audit(
+                    "case_tags_updated",
+                    incident_id,
+                    {"tags": updated.case_tags},
+                    actor=safe_actor,
+                )
+            return updated
+
+    def update_case_metadata(
+        self,
+        incident_id: str,
+        *,
+        case_status: str | None = None,
+        case_priority: str | None = None,
+        case_tags: str | list[str] | tuple[str, ...] | set[str] | None = None,
+        actor: str = "analyst",
+    ) -> IncidentRecord:
+        """Atomically update case status, priority, and tags together with audit entries."""
+        safe_actor = redact_sensitive_preview(actor or "analyst", max_len=80) or "analyst"
+        with self.incident_repo.db.transaction():
+            existing = self.incident_repo.get(incident_id)
+            if existing is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            updated = self.incident_repo.update_case_metadata(
+                incident_id,
+                case_status=case_status,
+                case_priority=case_priority,
+                case_tags=case_tags,
+                actor=safe_actor,
+            )
+            if updated is None:
+                raise KeyError(f"Olay bulunamadı: {incident_id}")
+            if existing.case_status != updated.case_status:
+                self._audit(
+                    "case_status_changed",
+                    incident_id,
+                    {"from": existing.case_status, "to": updated.case_status},
+                    actor=safe_actor,
+                )
+            if existing.case_priority != updated.case_priority:
+                self._audit(
+                    "case_priority_changed",
+                    incident_id,
+                    {"from": existing.case_priority, "to": updated.case_priority},
+                    actor=safe_actor,
+                )
+            if existing.case_tags != updated.case_tags:
+                self._audit(
+                    "case_tags_updated",
+                    incident_id,
+                    {"tags": updated.case_tags},
+                    actor=safe_actor,
+                )
+            return updated
+
+    def filter_incidents(
+        self,
+        *,
+        case_status: str | None = None,
+        case_priority: str | None = None,
+        tag: str | None = None,
+        limit: int = 200,
+    ) -> list[IncidentRecord]:
+        return self.incident_repo.filter_incidents(
+            case_status=case_status,
+            case_priority=case_priority,
+            tag=tag,
+            limit=limit,
+        )
+
+    def add_case_note(
+        self,
+        incident_id: str,
+        body: str,
+        *,
+        author: str = "analyst",
+    ) -> dict[str, Any]:
+        """Add a sanitized structured note to incident_notes and log audit trail."""
+        safe_actor = redact_sensitive_preview(author or "analyst", max_len=80) or "analyst"
+        with self.incident_repo.db.transaction():
+            note = self.incident_repo.add_incident_note(incident_id, body, author=safe_actor)
+            self._audit(
+                "incident_note_added",
+                incident_id,
+                {"note_id": note["id"], "note": redact_sensitive_preview(note["body"], max_len=100)},
+                actor=safe_actor,
+            )
+            return note
+
+    def delete_case_note(self, note_id: int, *, actor: str = "analyst") -> bool:
+        """Delete a structured analyst note by ID and log audit trail."""
+        safe_actor = redact_sensitive_preview(actor or "analyst", max_len=80) or "analyst"
+        with self.incident_repo.db.transaction():
+            deleted = self.incident_repo.delete_incident_note(int(note_id), actor=safe_actor)
+            if deleted is None:
+                return False
+            self._audit(
+                "incident_note_deleted",
+                deleted["incident_id"],
+                {"note_id": deleted["id"]},
+                actor=safe_actor,
+            )
+            return True
+
+    def list_case_notes(self, incident_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        return self.incident_repo.list_incident_notes(incident_id, limit=limit)
+
+    def list_case_audit_log(self, incident_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        return self.incident_repo.list_case_audit_log(incident_id, limit=limit)
 
 
 __all__ = [

@@ -1,6 +1,7 @@
 """Main PySide6 desktop shell (KalkanWindow) connecting all PHASE 1–7 services to the PHASE 8 UI."""
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 import sys
@@ -9,13 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
     QMainWindow,
-    QMenu,
     QMessageBox,
     QStackedWidget,
     QSystemTrayIcon,
@@ -71,6 +71,7 @@ from kalkan_ai.intelligence import (
 )
 from kalkan_ai.services import (
     AnalysisService,
+    LocalRagIndex,
     NotificationPayload,
     NotificationService,
     ReportingService,
@@ -78,7 +79,6 @@ from kalkan_ai.services import (
     extract_sender_address,
 )
 from kalkan_ai.single_instance import (
-    DEFAULT_MUTEX_NAME,
     DEFAULT_WINDOW_TITLE,
     SingleInstanceGuard,
     bring_existing_window_to_front,
@@ -92,7 +92,9 @@ from kalkan_ai.ui.desktop.controllers import (
     EndpointSocController,
     I18nController,
     ModelStatusController,
+    TrayPreferencesController,
 )
+from kalkan_ai.ui.tray_manager import TrayManager
 from kalkan_ai.ui.desktop.helpers import defang_text, format_timestamp_tr, sanitize_ui_text, threat_verdict_label_tr
 from kalkan_ai.ui.desktop.pages import (
     AlertsPage,
@@ -126,7 +128,7 @@ _logger = get_logger("kalkan_ai.ui.desktop.main_window")
 _RAW_EXC_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning)):\s*")
 
 APP_USER_MODEL_ID = "KalkanAI.LocalSOC.Desktop"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 
 def _configure_windows_app_id(app_id: str = APP_USER_MODEL_ID) -> bool:
@@ -282,7 +284,19 @@ class KalkanWindow(QMainWindow):
             cve_repo=self.cve_repo,
             threat_intel_repo=self.threat_intel_repo,
         )
-        self.soc_assistant = SocAssistant(toolbox=self.soc_toolbox, llm_client=self.llm_client)
+        self.rag_index = LocalRagIndex(
+            self.db,
+            incident_repo=self.incident_repo,
+            cve_repo=self.cve_repo,
+            rule_engine_provider=lambda: getattr(self, "endpoint_soc", None).get_rule_engine()
+            if hasattr(self, "endpoint_soc")
+            else None,
+        )
+        self.soc_assistant = SocAssistant(
+            toolbox=self.soc_toolbox,
+            llm_client=self.llm_client,
+            rag_index=self.rag_index,
+        )
         self.endpoint_analyzer = EndpointHealthAnalyzer(
             inventory_collector=SystemInventoryCollector(inventory_repo=self.inventory_repo),
             security_collector=WindowsSecurityCollector(),
@@ -310,6 +324,8 @@ class KalkanWindow(QMainWindow):
         self.endpoint_soc = EndpointSocController(self, parent=self)
         self.analysis_service.custom_rule_engine = self.endpoint_soc.get_rule_engine()
         self.sentinel_controller = ActiveSentinelController(self, parent=self)
+        self.tray_prefs = TrayPreferencesController(settings_repo=self.settings_repo, parent=self)
+        self._force_quit = False
         self._assistant_stream_token.connect(self._on_assistant_stream_token)
 
         self._status_check_in_progress = False
@@ -320,6 +336,20 @@ class KalkanWindow(QMainWindow):
         self._alert_records_cache: list[dict[str, Any]] = []
         self._settings_dialog: SettingsDialog | None = None
         self.tray_icon: QSystemTrayIcon | None = None
+        self.tray_manager = TrayManager(
+            icon=self.windowIcon(),
+            i18n=self.i18n_controller.i18n,
+            preferences=self.tray_prefs.current,
+            enable_tray=enable_tray,
+            parent=self,
+        )
+        self.tray_icon = self.tray_manager.tray_icon
+        self.tray_manager.set_sentinel_status(self.sentinel_controller.status_code)
+        self.tray_manager.toggle_window_requested.connect(self.toggle_window_visibility)
+        self.tray_manager.open_alerts_requested.connect(self._open_alerts_from_tray)
+        self.tray_manager.quit_requested.connect(self.request_full_quit)
+        self.tray_prefs.preferences_changed.connect(self.tray_manager.update_preferences)
+        self.sentinel_controller.status_changed.connect(self.tray_manager.set_sentinel_status)
 
         self.email_timer = QTimer(self)
         self.email_timer.setInterval(300_000)
@@ -335,8 +365,6 @@ class KalkanWindow(QMainWindow):
         self._on_language_changed(self.i18n_controller.language)
         self._reload_all_views()
 
-        if enable_tray:
-            self._setup_tray_icon()
         if auto_check_status:
             self.refresh_status()
 
@@ -423,6 +451,8 @@ class KalkanWindow(QMainWindow):
         self.alerts_page.review_evidence_requested.connect(self.review_incident_evidence)
         self.alerts_page.confirm_cve_impact_requested.connect(self.open_confirm_system_impact_dialog)
         self.alerts_page.add_note_requested.connect(self.add_incident_note)
+        self.alerts_page.delete_note_requested.connect(self.delete_incident_note)
+        self.alerts_page.case_update_requested.connect(self.update_incident_case)
         self.alerts_page.add_tag_requested.connect(self.add_incident_tag)
         self.alerts_page.remove_tag_requested.connect(self.remove_incident_tag)
         self.alerts_page.add_task_requested.connect(self.add_incident_task)
@@ -452,8 +482,10 @@ class KalkanWindow(QMainWindow):
         self.logs_page.export_requested.connect(self.export_logs)
         self.logs_page.clear_requested.connect(self.clear_logs)
 
-        # SOC Assistant Page (PHASE 6)
+        # SOC Assistant Page (PHASE 6 + PAKET 4E Local FTS5 RAG)
         self.assistant_page.ask_requested.connect(self.ask_soc_assistant)
+        self.assistant_page.rag_rebuild_requested.connect(self.rebuild_rag_index)
+        self.assistant_page.rag_source_clicked.connect(self._on_rag_source_clicked)
 
         # Endpoint Health Page (PHASE 7 + PAKET 3E + PAKET 3F)
         self.endpoint_page.scan_requested.connect(self.run_endpoint_scan)
@@ -478,12 +510,8 @@ class KalkanWindow(QMainWindow):
         self.setWindowTitle(i18n.tr("app.title"))
         self.topbar.retranslate_ui(i18n)
         self.sidebar.retranslate_ui(i18n, version=APP_VERSION)
-        if self.tray_icon is not None:
-            self.tray_icon.setToolTip(i18n.tr("tray.tooltip"))
-        if hasattr(self, "_tray_show_action") and self._tray_show_action is not None:
-            self._tray_show_action.setText(i18n.tr("tray.show_window"))
-        if hasattr(self, "_tray_quit_action") and self._tray_quit_action is not None:
-            self._tray_quit_action.setText(i18n.tr("tray.quit"))
+        if hasattr(self, "tray_manager") and self.tray_manager is not None:
+            self.tray_manager.retranslate_ui(i18n)
         for page in self._page_map.values():
             if hasattr(page, "retranslate_ui"):
                 page.retranslate_ui(i18n)
@@ -537,6 +565,7 @@ class KalkanWindow(QMainWindow):
                 demo_active=self.demo_controller.is_demo_active,
                 sentinel_config=self.sentinel_controller.config,
                 sentinel_status=self.sentinel_controller.status_code,
+                tray_preferences=self.tray_prefs.current,
                 llm_backend=self.llm_client.backend,
                 lm_endpoint=self.llm_client.base_url,
                 db_path_text=str(self.db_path),
@@ -548,6 +577,7 @@ class KalkanWindow(QMainWindow):
             dlg.theme_selected.connect(self.theme_manager.set_mode)
             dlg.demo_toggle_requested.connect(self.demo_controller.toggle_demo)
             dlg.sentinel_config_changed.connect(self.sentinel_controller.update_config)
+            dlg.tray_preferences_changed.connect(self.tray_prefs.update)
             dlg.llm_backend_selected.connect(self._apply_llm_backend)
             self.sentinel_controller.status_changed.connect(
                 lambda st: self._settings_dialog.sync_state(sentinel_status=st) if self._settings_dialog is not None else None
@@ -562,6 +592,7 @@ class KalkanWindow(QMainWindow):
                 demo_active=self.demo_controller.is_demo_active,
                 sentinel_config=self.sentinel_controller.config,
                 sentinel_status=self.sentinel_controller.status_code,
+                tray_preferences=self.tray_prefs.current,
                 llm_backend=self.llm_client.backend,
                 lm_endpoint=self.llm_client.base_url,
                 db_path_text=str(self.db_path),
@@ -624,8 +655,43 @@ class KalkanWindow(QMainWindow):
         self.sidebar.set_compact(self.width() < 1080)
         self.toast.reposition()
 
+    def toggle_window_visibility(self) -> None:
+        """Toggle main window between visible/focused and hidden-in-tray states."""
+        if self.isVisible() and not self.isMinimized():
+            self.hide()
+        else:
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+
+    def _open_alerts_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.navigate_to("alerts")
+
+    def request_full_quit(self) -> None:
+        """Bypass minimize-to-tray and perform a complete, clean application exit."""
+        self._force_quit = True
+        self.close()
+        app = QApplication.instance()
+        if app is not None and not self.isVisible():
+            app.quit()
+
     def closeEvent(self, event) -> None:  # noqa: N802
-        """Safely stop timers, exit demo mode, disconnect signals, wait for QThreads, and hide tray icon on exit."""
+        """Minimize to tray if explicitly enabled and tray is active; otherwise cleanly shut down all resources."""
+        if (
+            not self._force_quit
+            and hasattr(self, "tray_prefs")
+            and self.tray_prefs.current.minimize_to_tray_on_close
+            and hasattr(self, "tray_manager")
+            and self.tray_manager is not None
+            and self.tray_manager.is_active
+        ):
+            event.ignore()
+            self.hide()
+            return
+
         self.email_timer.stop()
         if hasattr(self, "alerts_page"):
             self.alerts_page.stop_timers()
@@ -646,36 +712,29 @@ class KalkanWindow(QMainWindow):
             self._settings_dialog.close()
             self._settings_dialog.deleteLater()
             self._settings_dialog = None
-        if self.tray_icon is not None:
+        if hasattr(self, "tray_manager") and self.tray_manager is not None:
+            self.tray_manager.shutdown()
+            self.tray_icon = None
+        elif self.tray_icon is not None:
             self.tray_icon.hide()
         super().closeEvent(event)
 
-    def _setup_tray_icon(self) -> None:
-        if self.tray_icon is not None or not QSystemTrayIcon.isSystemTrayAvailable():
-            return
-        icon = self.windowIcon()
-        i18n = self.i18n_controller.i18n
-        self.tray_icon = QSystemTrayIcon(icon, self)
-        self.tray_icon.setToolTip(i18n.tr("tray.tooltip"))
-        menu = QMenu(self)
-        self._tray_show_action = QAction(i18n.tr("tray.show_window"), self)
-        self._tray_show_action.triggered.connect(lambda: (self.showNormal(), self.activateWindow()))
-        self._tray_quit_action = QAction(i18n.tr("tray.quit"), self)
-        app = QApplication.instance()
-        if app is not None:
-            self._tray_quit_action.triggered.connect(app.quit)
-        menu.addAction(self._tray_show_action)
-        menu.addAction(self._tray_quit_action)
-        self.tray_icon.setContextMenu(menu)
-        self.tray_icon.show()
-
     def _on_service_notification(self, payload: NotificationPayload) -> None:
-        if self.tray_icon and self.tray_icon.isVisible() and payload.level in {"critical", "high"}:
-            self.tray_icon.showMessage(
+        if hasattr(self, "tray_manager") and self.tray_manager is not None:
+            if payload.incident_id:
+                event_key = f"incident:{payload.incident_id}"
+            elif payload.analysis_id:
+                event_key = f"analysis:{payload.analysis_id}"
+            else:
+                msg_sig = hashlib.sha1(
+                    f"{payload.source}|{payload.title}|{payload.message}".encode("utf-8", errors="ignore")
+                ).hexdigest()[:12]
+                event_key = f"notif:{payload.source}:{msg_sig}"
+            self.tray_manager.notify(
                 payload.title,
                 payload.message,
-                QSystemTrayIcon.MessageIcon.Warning,
-                5000,
+                severity=payload.level,
+                event_key=event_key,
             )
 
     # ------------------------------------------------------------------
@@ -739,6 +798,10 @@ class KalkanWindow(QMainWindow):
                 "source": inc.source,
                 "summary": inc.summary,
                 "status_code": inc.status.value,
+                "case_status": inc.case_status,
+                "case_priority": inc.case_priority,
+                "case_tags": list(inc.case_tags),
+                "case_updated_at": inc.case_updated_at,
                 "related_ids": list(inc.related_ids),
                 "analyst_notes": inc.analyst_notes,
                 "result": linked_result,
@@ -775,6 +838,11 @@ class KalkanWindow(QMainWindow):
         )
         self.cve_page.set_threat_sources(self._list_threat_sources_with_key_status())
         self.cve_page.set_feed_imports(self.threat_intel_repo.list_feed_imports(limit=100))
+        if hasattr(self, "rag_index") and hasattr(self, "assistant_page"):
+            try:
+                self.assistant_page.set_rag_stats(self.rag_index.get_stats().to_dict())
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # LM Studio Status (Isolated from Toasts)
@@ -1128,6 +1196,8 @@ class KalkanWindow(QMainWindow):
         audit_logs = self.analysis_repo.list_audit_logs_for_target("incident", clean_id, limit=50)
         tags = self.incident_repo.list_tags(clean_id, limit=50)
         tasks = self.incident_repo.list_tasks(clean_id, limit=50)
+        notes = self.incident_repo.list_incident_notes(clean_id, limit=200)
+        case_audit_log = self.incident_repo.list_case_audit_log(clean_id, limit=100)
         playbook_progress = self.incident_repo.get_playbook_progress(clean_id)
         self.alerts_page.set_incident_evidence(
             clean_id,
@@ -1136,6 +1206,8 @@ class KalkanWindow(QMainWindow):
             audit_logs=audit_logs,
             tags=tags,
             tasks=tasks,
+            notes=notes,
+            case_audit_log=case_audit_log,
             playbook_progress=playbook_progress,
         )
         correlator = TimelineCorrelator(
@@ -1236,11 +1308,90 @@ class KalkanWindow(QMainWindow):
         except (KeyError, PermissionError, ValueError, RuntimeError, sqlite3.IntegrityError) as exc:
             self.show_toast(str(exc), level="warning")
 
+    def update_incident_case(
+        self,
+        incident_id: str,
+        case_status: str,
+        case_priority: str,
+        case_tags_csv: str,
+    ) -> None:
+        """Update case status, priority, and tags atomically via IncidentManager."""
+        try:
+            updated = self.incident_manager.update_case_metadata(
+                incident_id,
+                case_status=case_status,
+                case_priority=case_priority,
+                case_tags=case_tags_csv,
+                actor="desktop_user",
+            )
+            if hasattr(self, "soc_assistant"):
+                self.soc_assistant.clear_cache()
+            if hasattr(self, "rag_index") and updated is not None:
+                try:
+                    tags_str = ", ".join(updated.case_tags) if updated.case_tags else ""
+                    body = (
+                        f"Olay ID: {updated.id} | Kaynak: {updated.source} | "
+                        f"Risk: {updated.risk_level.value} ({updated.risk_score}/100) | "
+                        f"Vaka Durumu: {updated.case_status} · Öncelik: {updated.case_priority} | "
+                        f"Özet: {updated.summary}"
+                        + (f" | Etiketler: {tags_str}" if tags_str else "")
+                    )
+                    self.rag_index.upsert_document(
+                        source_type="incident",
+                        source_id=updated.id,
+                        title=f"{updated.id} · {updated.source} ({updated.risk_level.value})",
+                        body=body,
+                        snippet=f"[{updated.case_status}/{updated.case_priority}] {updated.summary}",
+                        updated_at=updated.case_updated_at or updated.updated_at,
+                    )
+                except Exception:
+                    pass
+            self._reload_all_views()
+            self._load_incident_evidence_and_audit(incident_id)
+            self.show_toast(self.i18n_controller.tr("case.toast_updated"), level="success")
+        except (KeyError, ValueError, RuntimeError) as exc:
+            self.show_toast(str(exc), level="warning")
+
     def add_incident_note(self, incident_id: str, note: str) -> None:
         try:
             self.incident_manager.add_note(incident_id, note, actor="desktop_user")
+            if hasattr(self, "soc_assistant"):
+                self.soc_assistant.clear_cache()
+            if hasattr(self, "rag_index"):
+                try:
+                    latest_notes = self.incident_manager.list_case_notes(incident_id, limit=1)
+                    if latest_notes:
+                        n = latest_notes[0]
+                        self.rag_index.upsert_document(
+                            source_type="analyst_note",
+                            source_id=f"{n['incident_id']}#NOTE-{n['id']}",
+                            title=f"Analist Notu ({n['incident_id']} · {n['author']})",
+                            body=f"Olay {n['incident_id']} analist notu ({n['author']}): {n['body']}",
+                            snippet=f"{n['author']}: {n['body']}",
+                            updated_at=str(n.get("updated_at") or n.get("created_at") or ""),
+                        )
+                except Exception:
+                    pass
             self._reload_all_views()
-            self.show_toast("Analist notu eklendi.", level="success")
+            self._load_incident_evidence_and_audit(incident_id)
+            self.show_toast(self.i18n_controller.tr("case.toast_note_added"), level="success")
+        except (KeyError, ValueError, RuntimeError) as exc:
+            self.show_toast(str(exc), level="warning")
+
+    def delete_incident_note(self, incident_id: str, note_id: int) -> None:
+        try:
+            removed = self.incident_manager.delete_case_note(note_id, actor="desktop_user")
+            if removed:
+                if hasattr(self, "soc_assistant"):
+                    self.soc_assistant.clear_cache()
+                if hasattr(self, "rag_index"):
+                    try:
+                        self.rag_index.delete_document("analyst_note", f"{incident_id}#NOTE-{int(note_id)}")
+                    except Exception:
+                        pass
+                self._reload_all_views()
+                self._load_incident_evidence_and_audit(incident_id)
+                self.show_toast(self.i18n_controller.tr("case.toast_note_deleted"), level="info")
         except (KeyError, ValueError, RuntimeError) as exc:
             self.show_toast(str(exc), level="warning")
 
@@ -1784,31 +1935,93 @@ class KalkanWindow(QMainWindow):
         if not confirmed:
             return
         self.analysis_repo.delete_all_operational_data()
+        if hasattr(self, "soc_assistant"):
+            self.soc_assistant.clear_cache()
+        if hasattr(self, "rag_index"):
+            try:
+                stats = self.rag_index.rebuild_index().to_dict()
+                self.assistant_page.set_rag_stats(stats)
+            except Exception:
+                pass
         self._reload_all_views()
         self.show_toast("Yerel operasyonel kayıtlar temizlendi (beyaz liste korundu).", level="info")
 
     # ------------------------------------------------------------------
-    # PHASE 6 SOC AI Assistant
+    # PHASE 6 + PAKET 4E SOC AI Assistant & Local FTS5 RAG
     # ------------------------------------------------------------------
+    def rebuild_rag_index(self) -> None:
+        if self.busy_registry.is_busy("assistant"):
+            return
+        self.busy_registry.set_busy("assistant", True)
+
+        def worker_task():
+            return self.rag_index.rebuild_index().to_dict()
+
+        def done(stats: dict[str, Any]) -> None:
+            self.busy_registry.set_busy("assistant", False)
+            self.soc_assistant.clear_cache()
+            self.assistant_page.set_rag_stats(stats)
+            self.show_toast(
+                self.i18n_controller.tr("rag.toast_rebuilt", count=int(stats.get("total_documents", 0))),
+                level="success",
+            )
+
+        def failed(err: str) -> None:
+            self.busy_registry.set_busy("assistant", False)
+            self._show_error(err)
+
+        self.async_runner.run(worker_task, done, failed)
+
+    def _on_rag_source_clicked(self, source_type: str, source_id: str) -> None:
+        st = (source_type or "").strip().lower()
+        sid = (source_id or "").strip()
+        if not sid:
+            return
+        if st == "incident":
+            self.navigate_to_incident(sid)
+        elif st == "analyst_note":
+            inc_id = sid.split("#", 1)[0] if "#" in sid else sid
+            self.navigate_to_incident(inc_id)
+        elif st == "cve_kev":
+            self.navigate_to("cve")
+        else:
+            self.show_toast(f"{st}: {sid}", level="info")
+
     def ask_soc_assistant(self, question: str) -> None:
         if self.busy_registry.is_busy("assistant"):
             return
         self.busy_registry.set_busy("assistant", True)
         self.assistant_page.start_streaming()
+        use_rag = self.assistant_page.is_rag_enabled()
 
         def worker_task():
             return self.soc_assistant.ask(
                 question,
                 allow_offline_summary=True,
                 on_token=self._assistant_stream_token.emit,
+                use_rag=use_rag,
             )
 
         def done(answer) -> None:
             self.busy_registry.set_busy("assistant", False)
             self.assistant_page.show_answer(answer.to_dict())
+            if use_rag and hasattr(self, "rag_index"):
+                try:
+                    self.assistant_page.set_rag_stats(self.rag_index.get_stats().to_dict())
+                except Exception:
+                    pass
             fb = getattr(answer, "fallback_reason_type", "")
+            backend_lbl = (
+                "Ollama"
+                if hasattr(self, "llm_client") and str(getattr(self.llm_client, "backend", "")).lower() == "ollama"
+                else "LM Studio"
+            )
+            self.assistant_page.set_backend_label(backend_lbl)
             if answer.llm_offline or fb == "connection_error":
-                self.show_toast("LM Studio çevrimdışı · Yerel deterministik özet gösterildi.", level="warning")
+                self.show_toast(
+                    self.i18n_controller.tr("assistant.toast_offline", backend=backend_lbl),
+                    level="warning",
+                )
             elif fb == "schema_error":
                 self.show_toast("Model JSON/şema hatası · Deterministik yerel özet gösterildi.", level="warning")
             elif fb == "unverified_references":

@@ -8,6 +8,8 @@ from kalkan_ai.database.migrations.m004_association_provenance import MIGRATION_
 from kalkan_ai.database.migrations.m005_incident_workflows import MIGRATION_005
 from kalkan_ai.database.migrations.m006_threat_intelligence import MIGRATION_006
 from kalkan_ai.database.migrations.m007_mitre_playbooks import MIGRATION_007
+from kalkan_ai.database.migrations.m008_case_management import MIGRATION_008
+from kalkan_ai.database.migrations.m009_local_rag_fts5 import MIGRATION_009
 from kalkan_ai.database.migrations.runner import Migration, MigrationReport, MigrationRunner
 
 DEFAULT_MIGRATIONS: tuple[Migration, ...] = (
@@ -18,6 +20,8 @@ DEFAULT_MIGRATIONS: tuple[Migration, ...] = (
     MIGRATION_005,
     MIGRATION_006,
     MIGRATION_007,
+    MIGRATION_008,
+    MIGRATION_009,
 )
 
 __all__ = [
@@ -29,6 +33,8 @@ __all__ = [
     "MIGRATION_005",
     "MIGRATION_006",
     "MIGRATION_007",
+    "MIGRATION_008",
+    "MIGRATION_009",
     "Migration",
     "MigrationReport",
     "MigrationRunner",

@@ -16,8 +16,12 @@ from kalkan_ai.ui.desktop.controllers.sentinel_controller import (
 )
 from kalkan_ai.ui.desktop.controllers.ui_state import (
     BusyStateRegistry,
+    DEFAULT_NOTIFICATION_COOLDOWN_SECONDS,
     ModelConnectionState,
     ModelStatusController,
+    TRAY_SETTINGS_KEY,
+    TrayPreferencesController,
+    TrayPreferencesState,
 )
 
 __all__ = [
@@ -33,6 +37,10 @@ __all__ = [
     "LANGUAGE_SETTINGS_KEY",
     "ActiveSentinelController",
     "DEFAULT_WATCH_DEBOUNCE_MS",
+    "DEFAULT_NOTIFICATION_COOLDOWN_SECONDS",
+    "TRAY_SETTINGS_KEY",
+    "TrayPreferencesState",
+    "TrayPreferencesController",
     "ModelConnectionState",
     "ModelStatusController",
     "BusyStateRegistry",

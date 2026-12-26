@@ -237,8 +237,11 @@ def incident_status_label_tr(status: str, *, lang: str = "tr") -> str:
     if str(lang or "tr").strip().lower().startswith("en"):
         en_map = {
             "NEW": "New",
+            "OPEN": "Open",
             "INVESTIGATING": "Investigating",
+            "CONTAINED": "Contained",
             "RESOLVED": "Resolved",
+            "CLOSED": "Closed",
             "FALSE_POSITIVE": "False Positive",
             "YENİ": "New",
             "İNCELENDİ": "Reviewed",
@@ -247,14 +250,59 @@ def incident_status_label_tr(status: str, *, lang: str = "tr") -> str:
         return en_map.get(up, status or "—")
     mapping = {
         "NEW": "Yeni",
+        "OPEN": "Açık",
         "INVESTIGATING": "İnceleniyor",
+        "CONTAINED": "Kapsam Altında",
         "RESOLVED": "Çözüldü",
+        "CLOSED": "Kapatıldı",
         "FALSE_POSITIVE": "Yanlış Alarm",
         "YENİ": "Yeni",
         "İNCELENDİ": "İncelendi",
         "GÜVENLİ": "Güvenli",
     }
     return mapping.get(up, status or "—")
+
+
+def case_status_label_tr(case_status: str, *, lang: str = "tr") -> str:
+    """Display label for PAKET 4F case_status values (open/investigating/contained/closed/false_positive)."""
+    norm = (case_status or "").strip().lower()
+    if str(lang or "tr").strip().lower().startswith("en"):
+        en_map = {
+            "open": "Open",
+            "investigating": "Investigating",
+            "contained": "Contained",
+            "closed": "Closed",
+            "false_positive": "False Positive",
+        }
+        return en_map.get(norm, case_status or "—")
+    tr_map = {
+        "open": "Açık",
+        "investigating": "İnceleniyor",
+        "contained": "Kapsam Altında",
+        "closed": "Kapatıldı",
+        "false_positive": "Yanlış Alarm",
+    }
+    return tr_map.get(norm, case_status or "—")
+
+
+def case_priority_label_tr(priority: str, *, lang: str = "tr") -> str:
+    """Display label for PAKET 4F case_priority values (low/medium/high/critical)."""
+    norm = (priority or "").strip().lower()
+    if str(lang or "tr").strip().lower().startswith("en"):
+        en_map = {
+            "low": "Low",
+            "medium": "Medium",
+            "high": "High",
+            "critical": "Critical",
+        }
+        return en_map.get(norm, priority or "—")
+    tr_map = {
+        "low": "Düşük",
+        "medium": "Orta",
+        "high": "Yüksek",
+        "critical": "Kritik",
+    }
+    return tr_map.get(norm, priority or "—")
 
 
 def association_origin_label_tr(origin: str) -> str:
@@ -313,6 +361,11 @@ def audit_action_label_tr(action: str) -> str:
         "ioc_external_enrichment": "Harici IOC İtibar Sorgusu",
         "threat_source_api_key_updated": "Sağlayıcı API Anahtarı Güncellendi",
         "threat_source_api_key_deleted": "Sağlayıcı API Anahtarı Silindi",
+        "case_status_changed": "Vaka Durumu Değiştirildi",
+        "case_priority_changed": "Vaka Önceliği Değiştirildi",
+        "case_tags_updated": "Vaka Etiketleri Güncellendi",
+        "incident_note_added": "Analist Notu Eklendi",
+        "incident_note_deleted": "Analist Notu Silindi",
     }
     return mapping.get(key, action or "—")
 
@@ -513,6 +566,8 @@ __all__ = [
     "risk_level_label_tr",
     "risk_search_aliases",
     "incident_status_label_tr",
+    "case_status_label_tr",
+    "case_priority_label_tr",
     "association_origin_label_tr",
     "association_status_label_tr",
     "association_relation_label_tr",

@@ -24,7 +24,6 @@ from typing import Any
 from kalkan_ai.core.schemas import IocType
 from kalkan_ai.database.repositories.ioc_repo import IocRepository
 from kalkan_ai.database.repositories.threat_intel_repo import ThreatIntelRepository
-from kalkan_ai.email.message_ingestion import MAX_ATTACHMENTS_AUDITED, extract_email_text
 from kalkan_ai.engines.attachment_analyzer import (
     DANGEROUS_ATTACHMENT_EXTENSIONS,
     DECOY_ATTACHMENT_EXTENSIONS,
@@ -373,6 +372,8 @@ def _parse_eml_static(raw_bytes: bytes, rule_engine: LocalRuleEngine) -> tuple[E
             auth_map["spf"] = first_tok
 
     # In-memory MIME attachment audit reusing attachment_analyzer.py + LocalRuleEngine
+    from kalkan_ai.email.message_ingestion import MAX_ATTACHMENTS_AUDITED, extract_email_text
+
     attachments: list[EmlAttachmentAudit] = []
     for part in msg.walk():
         if part.is_multipart():

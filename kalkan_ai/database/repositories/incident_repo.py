@@ -8,15 +8,22 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from kalkan_ai.core.sanitization import redact_sensitive_preview
+from kalkan_ai.core.sanitization import redact_sensitive_preview, redact_sensitive_text
 from kalkan_ai.core.schemas import (
     AssociationApprovalStatus,
     AssociationOrigin,
+    CASE_PRIORITY_VALUES,
+    CASE_STATUS_VALUES,
+    CasePriority,
+    CaseStatus,
     IncidentCveLink,
     IncidentIocLink,
     IncidentRecord,
     IncidentStatus,
     RiskLevel,
+    case_status_to_incident_status,
+    incident_status_to_case_status,
+    risk_level_to_case_priority,
     score_to_risk_level,
 )
 from kalkan_ai.database.connection import DatabaseManager
@@ -24,6 +31,83 @@ from kalkan_ai.database.connection import DatabaseManager
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _RELATION_TYPE_RE = re.compile(r"^[A-Z0-9_]{1,64}$")
+_INVISIBLE_BIDI_RE = re.compile(r"[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
+_NOTE_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def validate_case_status(value: str | CaseStatus) -> str:
+    """Validate and normalize a case_status value, raising ValueError deterministically if invalid."""
+    raw = value.value if isinstance(value, CaseStatus) else str(value or "")
+    norm = raw.strip().lower()
+    if norm not in CASE_STATUS_VALUES:
+        raise ValueError(
+            f"Geçersiz vaka durumu: {value!r}. İzin verilenler: {sorted(CASE_STATUS_VALUES)}"
+        )
+    return norm
+
+
+def validate_case_priority(value: str | CasePriority) -> str:
+    """Validate and normalize a case_priority value, raising ValueError deterministically if invalid."""
+    raw = value.value if isinstance(value, CasePriority) else str(value or "")
+    norm = raw.strip().lower()
+    if norm not in CASE_PRIORITY_VALUES:
+        raise ValueError(
+            f"Geçersiz vaka önceliği: {value!r}. İzin verilenler: {sorted(CASE_PRIORITY_VALUES)}"
+        )
+    return norm
+
+
+def normalize_case_tags(raw: str | list[str] | tuple[str, ...] | set[str] | None) -> list[str]:
+    """Normalize and sanitize case tags from JSON/CSV string or iterable into a clean deduplicated list."""
+    items: list[str] = []
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return []
+        if stripped.startswith("["):
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, list):
+                    items = [str(x) for x in parsed if x is not None]
+                else:
+                    items = [stripped]
+            except (json.JSONDecodeError, TypeError, ValueError):
+                items = [part for part in stripped.split(",")]
+        else:
+            items = [part for part in stripped.split(",")]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(x) for x in raw if x is not None]
+    else:
+        raise ValueError(f"Geçersiz vaka etiketi türü: {type(raw).__name__}")
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        s = _INVISIBLE_BIDI_RE.sub("", item)
+        s = _NOTE_CTRL_RE.sub(" ", s)
+        s = " ".join(s.split()).strip().lower()
+        s = redact_sensitive_preview(s, max_len=40).strip().lower()
+        if s and s not in seen:
+            seen.add(s)
+            cleaned.append(s)
+        if len(cleaned) >= 25:
+            break
+    return cleaned
+
+
+def sanitize_note_body(raw: str, *, max_len: int = 2000) -> str:
+    """Sanitize analyst note text: strip BiDi/zero-width/unsafe control chars and redact embedded secrets."""
+    text = str(raw or "")
+    text = _INVISIBLE_BIDI_RE.sub("", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _NOTE_CTRL_RE.sub(" ", text)
+    text = redact_sensitive_text(text)
+    cleaned = text.strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip()
+    return cleaned
 
 
 def _validate_confidence(confidence: float) -> float:
@@ -100,6 +184,19 @@ class IncidentRepository:
     def __init__(self, db: DatabaseManager):
         self.db = db
 
+    @staticmethod
+    def _has_case_columns(conn) -> bool:
+        cols = {str(r[1]).lower() for r in conn.execute("PRAGMA table_info(incidents)").fetchall()}
+        return {"case_status", "case_priority", "case_tags", "case_updated_at"}.issubset(cols)
+
+    @staticmethod
+    def _has_table(conn, table_name: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table_name,),
+        ).fetchone()
+        return row is not None
+
     def create(
         self,
         *,
@@ -112,12 +209,26 @@ class IncidentRepository:
         analyst_notes: str = "",
         related_ids: list[str] | None = None,
         incident_id: str | None = None,
+        case_status: str | CaseStatus | None = None,
+        case_priority: str | CasePriority | None = None,
+        case_tags: list[str] | str | None = None,
     ) -> IncidentRecord:
         now = _now_iso()
         local_date = datetime.now().astimezone().strftime("%Y%m%d")
         iid = incident_id or f"INC-{local_date}-{uuid.uuid4().hex[:6].upper()}"
         clamped = max(0, min(100, int(risk_score)))
         level = risk_level or score_to_risk_level(clamped)
+        norm_case_status = (
+            validate_case_status(case_status)
+            if case_status is not None
+            else incident_status_to_case_status(status)
+        )
+        norm_case_priority = (
+            validate_case_priority(case_priority)
+            if case_priority is not None
+            else risk_level_to_case_priority(level)
+        )
+        norm_case_tags = normalize_case_tags(case_tags)
         record = IncidentRecord(
             id=iid,
             created_at=now,
@@ -130,27 +241,57 @@ class IncidentRepository:
             summary=redact_sensitive_preview(summary, max_len=140),
             analyst_notes=analyst_notes,
             related_ids=list(related_ids or []),
+            case_status=norm_case_status,
+            case_priority=norm_case_priority,
+            case_tags=norm_case_tags,
+            case_updated_at=now,
         )
         with self.db.connection() as conn:
-            conn.execute(
-                """INSERT INTO incidents (
-                    id, created_at, updated_at, analysis_id, source, risk_level, risk_score,
-                    status, summary, analyst_notes, related_ids_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    record.id,
-                    record.created_at,
-                    record.updated_at,
-                    record.analysis_id,
-                    record.source,
-                    record.risk_level.value,
-                    record.risk_score,
-                    record.status.value,
-                    record.summary,
-                    record.analyst_notes,
-                    json.dumps(record.related_ids, ensure_ascii=False),
-                ),
-            )
+            if self._has_case_columns(conn):
+                conn.execute(
+                    """INSERT INTO incidents (
+                        id, created_at, updated_at, analysis_id, source, risk_level, risk_score,
+                        status, summary, analyst_notes, related_ids_json,
+                        case_status, case_priority, case_tags, case_updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        record.id,
+                        record.created_at,
+                        record.updated_at,
+                        record.analysis_id,
+                        record.source,
+                        record.risk_level.value,
+                        record.risk_score,
+                        record.status.value,
+                        record.summary,
+                        record.analyst_notes,
+                        json.dumps(record.related_ids, ensure_ascii=False),
+                        record.case_status,
+                        record.case_priority,
+                        json.dumps(record.case_tags, ensure_ascii=False),
+                        record.case_updated_at,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO incidents (
+                        id, created_at, updated_at, analysis_id, source, risk_level, risk_score,
+                        status, summary, analyst_notes, related_ids_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        record.id,
+                        record.created_at,
+                        record.updated_at,
+                        record.analysis_id,
+                        record.source,
+                        record.risk_level.value,
+                        record.risk_score,
+                        record.status.value,
+                        record.summary,
+                        record.analyst_notes,
+                        json.dumps(record.related_ids, ensure_ascii=False),
+                    ),
+                )
         return record
 
     def get(self, incident_id: str) -> IncidentRecord | None:
@@ -227,17 +368,45 @@ class IncidentRepository:
 
     def update_status(self, incident_id: str, status: IncidentStatus, analyst_notes: str | None = None) -> bool:
         now = _now_iso()
+        mapped_case_status = incident_status_to_case_status(status)
         with self.db.connection() as conn:
+            has_case = self._has_case_columns(conn)
+            effective_case_status = mapped_case_status
+            if has_case:
+                cur_row = conn.execute(
+                    "SELECT status, case_status FROM incidents WHERE id = ?",
+                    (incident_id,),
+                ).fetchone()
+                if cur_row is not None:
+                    prev_legacy = str(cur_row["status"]).upper()
+                    prev_case = str(cur_row["case_status"] or "").strip().lower()
+                    # Preserve granular case_status (e.g. 'contained') when legacy status is unchanged
+                    if prev_legacy == status.value and prev_case in CASE_STATUS_VALUES:
+                        effective_case_status = prev_case
             if analyst_notes is not None:
-                cur = conn.execute(
-                    "UPDATE incidents SET status = ?, analyst_notes = ?, updated_at = ? WHERE id = ?",
-                    (status.value, analyst_notes, now, incident_id),
-                )
+                if has_case:
+                    cur = conn.execute(
+                        "UPDATE incidents SET status = ?, analyst_notes = ?, updated_at = ?, "
+                        "case_status = ?, case_updated_at = ? WHERE id = ?",
+                        (status.value, analyst_notes, now, effective_case_status, now, incident_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE incidents SET status = ?, analyst_notes = ?, updated_at = ? WHERE id = ?",
+                        (status.value, analyst_notes, now, incident_id),
+                    )
             else:
-                cur = conn.execute(
-                    "UPDATE incidents SET status = ?, updated_at = ? WHERE id = ?",
-                    (status.value, now, incident_id),
-                )
+                if has_case:
+                    cur = conn.execute(
+                        "UPDATE incidents SET status = ?, updated_at = ?, "
+                        "case_status = ?, case_updated_at = ? WHERE id = ?",
+                        (status.value, now, effective_case_status, now, incident_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE incidents SET status = ?, updated_at = ? WHERE id = ?",
+                        (status.value, now, incident_id),
+                    )
             return cur.rowcount > 0
 
     def update_related_ids(self, incident_id: str, related_ids: list[str]) -> bool:
@@ -388,19 +557,45 @@ class IncidentRepository:
                 related = []
         except (json.JSONDecodeError, TypeError, ValueError):
             related = []
+        keys = set(row.keys())
+        inc_status = IncidentStatus(str(row["status"]))
+        inc_risk = RiskLevel(str(row["risk_level"]))
+        raw_case_status = str(row["case_status"]).strip().lower() if "case_status" in keys and row["case_status"] else ""
+        case_status = (
+            raw_case_status
+            if raw_case_status in CASE_STATUS_VALUES
+            else incident_status_to_case_status(inc_status)
+        )
+        raw_case_priority = (
+            str(row["case_priority"]).strip().lower() if "case_priority" in keys and row["case_priority"] else ""
+        )
+        case_priority = (
+            raw_case_priority
+            if raw_case_priority in CASE_PRIORITY_VALUES
+            else risk_level_to_case_priority(inc_risk)
+        )
+        raw_case_tags = row["case_tags"] if "case_tags" in keys else "[]"
+        case_tags = normalize_case_tags(str(raw_case_tags or ""))
+        case_updated_at = (
+            str(row["case_updated_at"]) if "case_updated_at" in keys and row["case_updated_at"] else str(row["updated_at"])
+        )
         return IncidentRecord(
             id=str(row["id"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
             analysis_id=str(row["analysis_id"]) if row["analysis_id"] is not None else None,
             source=str(row["source"]),
-            risk_level=RiskLevel(str(row["risk_level"])),
+            risk_level=inc_risk,
             risk_score=int(row["risk_score"]),
-            status=IncidentStatus(str(row["status"])),
+            status=inc_status,
             summary=str(row["summary"]),
             analyst_notes=str(row["analyst_notes"]),
             related_ids=[str(x) for x in related],
             legacy_alert_id=int(row["legacy_alert_id"]) if row["legacy_alert_id"] is not None else None,
+            case_status=case_status,
+            case_priority=case_priority,
+            case_tags=case_tags,
+            case_updated_at=case_updated_at,
         )
 
     # ------------------------------------------------------------------
@@ -1077,3 +1272,435 @@ class IncidentRepository:
                 tuple(clean_ids),
             ).fetchall()
         return {str(r["incident_id"]): int(r["cnt"]) for r in rows}
+
+    # ------------------------------------------------------------------
+    # PAKET 4F: Case Management Metadata, Structured Notes & Case Audit Log (m008)
+    # ------------------------------------------------------------------
+    def _log_case_audit(
+        self,
+        conn,
+        *,
+        incident_id: str,
+        actor: str,
+        field_name: str,
+        old_value: str,
+        new_value: str,
+        created_at: str,
+    ) -> None:
+        if not self._has_table(conn, "case_audit_log"):
+            return
+        conn.execute(
+            """INSERT INTO case_audit_log (
+                incident_id, actor, field_name, old_value, new_value, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                incident_id,
+                _sanitize_short_field(actor or "analyst", max_len=80) or "analyst",
+                _sanitize_short_field(field_name, max_len=64),
+                _sanitize_short_field(old_value, max_len=240),
+                _sanitize_short_field(new_value, max_len=240),
+                created_at,
+            ),
+        )
+
+    def update_case_status(
+        self,
+        incident_id: str,
+        case_status: str | CaseStatus,
+        *,
+        actor: str = "analyst",
+    ) -> IncidentRecord | None:
+        """Update case_status (and sync legacy status) with deterministic validation and case_audit_log."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            raise ValueError("incident_id boş olamaz.")
+        norm_status = validate_case_status(case_status)
+        legacy_status = case_status_to_incident_status(norm_status)
+        safe_actor = _sanitize_short_field(actor or "analyst", max_len=80) or "analyst"
+        now = _now_iso()
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+            if not row:
+                return None
+            existing = self._row_to_record(row)
+            conn.execute(
+                """UPDATE incidents
+                   SET case_status = ?, status = ?, case_updated_at = ?, updated_at = ?
+                   WHERE id = ?""",
+                (norm_status, legacy_status.value, now, now, inc_id),
+            )
+            if existing.case_status != norm_status:
+                self._log_case_audit(
+                    conn,
+                    incident_id=inc_id,
+                    actor=safe_actor,
+                    field_name="case_status",
+                    old_value=existing.case_status,
+                    new_value=norm_status,
+                    created_at=now,
+                )
+            updated = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+        return self._row_to_record(updated) if updated else None
+
+    def update_case_priority(
+        self,
+        incident_id: str,
+        case_priority: str | CasePriority,
+        *,
+        actor: str = "analyst",
+    ) -> IncidentRecord | None:
+        """Update case_priority with deterministic validation and case_audit_log."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            raise ValueError("incident_id boş olamaz.")
+        norm_priority = validate_case_priority(case_priority)
+        safe_actor = _sanitize_short_field(actor or "analyst", max_len=80) or "analyst"
+        now = _now_iso()
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+            if not row:
+                return None
+            existing = self._row_to_record(row)
+            conn.execute(
+                """UPDATE incidents
+                   SET case_priority = ?, case_updated_at = ?, updated_at = ?
+                   WHERE id = ?""",
+                (norm_priority, now, now, inc_id),
+            )
+            if existing.case_priority != norm_priority:
+                self._log_case_audit(
+                    conn,
+                    incident_id=inc_id,
+                    actor=safe_actor,
+                    field_name="case_priority",
+                    old_value=existing.case_priority,
+                    new_value=norm_priority,
+                    created_at=now,
+                )
+            updated = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+        return self._row_to_record(updated) if updated else None
+
+    def update_case_tags(
+        self,
+        incident_id: str,
+        tags: str | list[str] | tuple[str, ...] | set[str],
+        *,
+        actor: str = "analyst",
+    ) -> IncidentRecord | None:
+        """Replace normalized case_tags on an incident and write case_audit_log."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            raise ValueError("incident_id boş olamaz.")
+        norm_tags = normalize_case_tags(tags)
+        tags_json = json.dumps(norm_tags, ensure_ascii=False)
+        safe_actor = _sanitize_short_field(actor or "analyst", max_len=80) or "analyst"
+        now = _now_iso()
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+            if not row:
+                return None
+            existing = self._row_to_record(row)
+            conn.execute(
+                """UPDATE incidents
+                   SET case_tags = ?, case_updated_at = ?, updated_at = ?
+                   WHERE id = ?""",
+                (tags_json, now, now, inc_id),
+            )
+            if existing.case_tags != norm_tags:
+                self._log_case_audit(
+                    conn,
+                    incident_id=inc_id,
+                    actor=safe_actor,
+                    field_name="case_tags",
+                    old_value=", ".join(existing.case_tags),
+                    new_value=", ".join(norm_tags),
+                    created_at=now,
+                )
+            updated = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+        return self._row_to_record(updated) if updated else None
+
+    def update_case_metadata(
+        self,
+        incident_id: str,
+        *,
+        case_status: str | CaseStatus | None = None,
+        case_priority: str | CasePriority | None = None,
+        case_tags: str | list[str] | tuple[str, ...] | set[str] | None = None,
+        actor: str = "analyst",
+    ) -> IncidentRecord | None:
+        """Atomically validate and update any combination of case_status, case_priority, and case_tags."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            raise ValueError("incident_id boş olamaz.")
+        norm_status = validate_case_status(case_status) if case_status is not None else None
+        norm_priority = validate_case_priority(case_priority) if case_priority is not None else None
+        norm_tags = normalize_case_tags(case_tags) if case_tags is not None else None
+        safe_actor = _sanitize_short_field(actor or "analyst", max_len=80) or "analyst"
+        now = _now_iso()
+
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+            if not row:
+                return None
+            existing = self._row_to_record(row)
+            new_status = norm_status if norm_status is not None else existing.case_status
+            new_legacy = (
+                case_status_to_incident_status(new_status)
+                if norm_status is not None
+                else existing.status
+            )
+            new_priority = norm_priority if norm_priority is not None else existing.case_priority
+            new_tags = norm_tags if norm_tags is not None else existing.case_tags
+
+            conn.execute(
+                """UPDATE incidents
+                   SET case_status = ?, status = ?, case_priority = ?, case_tags = ?,
+                       case_updated_at = ?, updated_at = ?
+                   WHERE id = ?""",
+                (
+                    new_status,
+                    new_legacy.value,
+                    new_priority,
+                    json.dumps(new_tags, ensure_ascii=False),
+                    now,
+                    now,
+                    inc_id,
+                ),
+            )
+            if existing.case_status != new_status:
+                self._log_case_audit(
+                    conn,
+                    incident_id=inc_id,
+                    actor=safe_actor,
+                    field_name="case_status",
+                    old_value=existing.case_status,
+                    new_value=new_status,
+                    created_at=now,
+                )
+            if existing.case_priority != new_priority:
+                self._log_case_audit(
+                    conn,
+                    incident_id=inc_id,
+                    actor=safe_actor,
+                    field_name="case_priority",
+                    old_value=existing.case_priority,
+                    new_value=new_priority,
+                    created_at=now,
+                )
+            if existing.case_tags != new_tags:
+                self._log_case_audit(
+                    conn,
+                    incident_id=inc_id,
+                    actor=safe_actor,
+                    field_name="case_tags",
+                    old_value=", ".join(existing.case_tags),
+                    new_value=", ".join(new_tags),
+                    created_at=now,
+                )
+            updated = conn.execute("SELECT * FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+        return self._row_to_record(updated) if updated else None
+
+    def filter_incidents(
+        self,
+        *,
+        case_status: str | CaseStatus | None = None,
+        case_priority: str | CasePriority | None = None,
+        tag: str | None = None,
+        limit: int = 200,
+    ) -> list[IncidentRecord]:
+        """Filter incidents by validated case_status, case_priority, and optional tag."""
+        bounded = max(1, min(1000, int(limit)))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if case_status is not None and str(case_status).strip():
+            clauses.append("case_status = ?")
+            params.append(validate_case_status(case_status))
+        if case_priority is not None and str(case_priority).strip():
+            clauses.append("case_priority = ?")
+            params.append(validate_case_priority(case_priority))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM incidents {where} ORDER BY created_at DESC, id DESC LIMIT ?"
+        params.append(bounded)
+        with self.db.connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        records = [self._row_to_record(r) for r in rows]
+        clean_tag = (tag or "").strip().lower()
+        if clean_tag:
+            records = [r for r in records if clean_tag in r.case_tags]
+        return records
+
+    def add_incident_note(
+        self,
+        incident_id: str,
+        body: str,
+        *,
+        author: str = "analyst",
+    ) -> dict[str, Any]:
+        """Add a sanitized, timestamped analyst note into incident_notes and log to case_audit_log."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            raise ValueError("incident_id boş olamaz.")
+        clean_body = sanitize_note_body(body)
+        if not clean_body:
+            raise ValueError("Analist notu boş olamaz.")
+        safe_author = _sanitize_short_field(
+            _INVISIBLE_BIDI_RE.sub("", author or "analyst"),
+            max_len=80,
+        ) or "analyst"
+        now = _now_iso()
+        with self.db.transaction() as conn:
+            exists = conn.execute("SELECT 1 FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+            if not exists:
+                raise KeyError(f"Olay bulunamadı: {inc_id}")
+            cur = conn.execute(
+                """INSERT INTO incident_notes (incident_id, author, body, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (inc_id, safe_author, clean_body, now, now),
+            )
+            note_id = int(cur.lastrowid)
+            if self._has_case_columns(conn):
+                conn.execute(
+                    "UPDATE incidents SET case_updated_at = ?, updated_at = ? WHERE id = ?",
+                    (now, now, inc_id),
+                )
+            self._log_case_audit(
+                conn,
+                incident_id=inc_id,
+                actor=safe_author,
+                field_name="note_added",
+                old_value="",
+                new_value=redact_sensitive_preview(clean_body, max_len=140),
+                created_at=now,
+            )
+            row = conn.execute("SELECT * FROM incident_notes WHERE id = ?", (note_id,)).fetchone()
+        return self._row_to_note(row)
+
+    def list_incident_notes(self, incident_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        """List structured analyst notes for a specific incident (newest first)."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            return []
+        bounded = max(1, min(500, int(limit)))
+        with self.db.connection() as conn:
+            if not self._has_table(conn, "incident_notes"):
+                return []
+            rows = conn.execute(
+                """SELECT * FROM incident_notes
+                   WHERE incident_id = ?
+                   ORDER BY created_at DESC, id DESC
+                   LIMIT ?""",
+                (inc_id, bounded),
+            ).fetchall()
+        return [self._row_to_note(r) for r in rows]
+
+    def list_all_incident_notes(self, *, limit: int = 1000) -> list[dict[str, Any]]:
+        """List all structured analyst notes across incidents (used by Local RAG FTS5 indexer)."""
+        bounded = max(1, min(5000, int(limit)))
+        with self.db.connection() as conn:
+            if not self._has_table(conn, "incident_notes"):
+                return []
+            rows = conn.execute(
+                """SELECT * FROM incident_notes
+                   ORDER BY created_at DESC, id DESC
+                   LIMIT ?""",
+                (bounded,),
+            ).fetchall()
+        return [self._row_to_note(r) for r in rows]
+
+    def delete_incident_note(self, note_id: int, *, actor: str = "analyst") -> dict[str, Any] | None:
+        """Delete a single structured analyst note by ID and log to case_audit_log."""
+        safe_actor = _sanitize_short_field(actor or "analyst", max_len=80) or "analyst"
+        now = _now_iso()
+        with self.db.transaction() as conn:
+            if not self._has_table(conn, "incident_notes"):
+                return None
+            row = conn.execute("SELECT * FROM incident_notes WHERE id = ?", (int(note_id),)).fetchone()
+            if not row:
+                return None
+            note = self._row_to_note(row)
+            conn.execute("DELETE FROM incident_notes WHERE id = ?", (int(note_id),))
+            # Keep legacy incidents.analyst_notes in sync so deleted notes do not linger in summaries/RAG
+            inc_row = conn.execute(
+                "SELECT analyst_notes FROM incidents WHERE id = ?",
+                (note["incident_id"],),
+            ).fetchone()
+            synced_legacy_notes: str | None = None
+            if inc_row is not None:
+                legacy_raw = str(inc_row["analyst_notes"] or "")
+                target_body = note["body"].strip()
+                if legacy_raw and target_body:
+                    kept_lines: list[str] = []
+                    removed_once = False
+                    for line in legacy_raw.splitlines():
+                        if not removed_once and target_body in line:
+                            removed_once = True
+                            continue
+                        kept_lines.append(line)
+                    if removed_once:
+                        synced_legacy_notes = "\n".join(kept_lines).strip()
+            if self._has_case_columns(conn):
+                if synced_legacy_notes is not None:
+                    conn.execute(
+                        "UPDATE incidents SET analyst_notes = ?, case_updated_at = ?, updated_at = ? WHERE id = ?",
+                        (synced_legacy_notes, now, now, note["incident_id"]),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE incidents SET case_updated_at = ?, updated_at = ? WHERE id = ?",
+                        (now, now, note["incident_id"]),
+                    )
+            elif synced_legacy_notes is not None:
+                conn.execute(
+                    "UPDATE incidents SET analyst_notes = ?, updated_at = ? WHERE id = ?",
+                    (synced_legacy_notes, now, note["incident_id"]),
+                )
+            self._log_case_audit(
+                conn,
+                incident_id=note["incident_id"],
+                actor=safe_actor,
+                field_name="note_deleted",
+                old_value=redact_sensitive_preview(note["body"], max_len=140),
+                new_value="",
+                created_at=now,
+            )
+            return note
+
+    def list_case_audit_log(self, incident_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List timestamped case metadata/note audit records for an incident."""
+        inc_id = (incident_id or "").strip()
+        if not inc_id:
+            return []
+        bounded = max(1, min(500, int(limit)))
+        with self.db.connection() as conn:
+            if not self._has_table(conn, "case_audit_log"):
+                return []
+            rows = conn.execute(
+                """SELECT * FROM case_audit_log
+                   WHERE incident_id = ?
+                   ORDER BY created_at DESC, id DESC
+                   LIMIT ?""",
+                (inc_id, bounded),
+            ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "incident_id": str(r["incident_id"]),
+                "actor": str(r["actor"]),
+                "field_name": str(r["field_name"]),
+                "old_value": str(r["old_value"]),
+                "new_value": str(r["new_value"]),
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+
+    @staticmethod
+    def _row_to_note(row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "incident_id": str(row["incident_id"]),
+            "author": str(row["author"]),
+            "body": str(row["body"]),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }

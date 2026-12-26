@@ -211,6 +211,44 @@ class DemoSeedService:
 
             self.incident_repo.add_tag(inc3.id, "demo-resolved", actor="demo_seeder")
 
+            # PAKET 4F: Seed structured case tags & analyst notes inside isolated demo DB
+            self.incident_repo.update_case_metadata(
+                inc1.id,
+                case_status="open",
+                case_priority="critical",
+                case_tags=["demo-phishing", "sso-lure"],
+                actor="demo_seeder",
+            )
+            self.incident_repo.add_incident_note(
+                inc1.id,
+                "Demo ilk triyaj: Kullanıcı SSO oturumları ve gelen kutusu yönlendirme kuralları kontrol edilmeli.",
+                author="demo_analyst",
+            )
+            self.incident_repo.update_case_metadata(
+                inc2.id,
+                case_status="investigating",
+                case_priority="high",
+                case_tags=["demo-invoice", "correlated-ip"],
+                actor="demo_seeder",
+            )
+            self.incident_repo.add_incident_note(
+                inc2.id,
+                "Demo korelasyon notu: 198.51.100.42 adresi INC-DEMO-001 ile ortak gözlendi.",
+                author="demo_analyst",
+            )
+            self.incident_repo.update_case_metadata(
+                inc3.id,
+                case_status="closed",
+                case_priority="medium",
+                case_tags=["demo-resolved"],
+                actor="demo_seeder",
+            )
+            self.incident_repo.add_incident_note(
+                inc3.id,
+                "Demo kapanış notu: Kullanıcı bilgilendirildi, risk doğrulanıp kapatıldı.",
+                author="demo_analyst",
+            )
+
             # 3. Sample Local CVEs (including CISA KEV entries)
             cves = [
                 CveRecord(

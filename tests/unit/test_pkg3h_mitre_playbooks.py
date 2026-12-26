@@ -84,7 +84,8 @@ class TestPkg3hMitrePlaybooks(unittest.TestCase):
             inc_repo.add_task(inc.id, "İlk inceleme")
 
             # Upgrade v6 -> v7 with verified backup
-            r7 = MigrationRunner(db, DEFAULT_MIGRATIONS).migrate(create_backup=True)
+            m1_to_7 = (*m1_to_6, MIGRATION_007)
+            r7 = MigrationRunner(db, m1_to_7).migrate(create_backup=True)
             self.assertEqual(r7.applied_versions, [7])
             self.assertEqual(r7.skipped_versions, [1, 2, 3, 4, 5, 6])
             self.assertIsNotNone(r7.backup)
@@ -112,7 +113,7 @@ class TestPkg3hMitrePlaybooks(unittest.TestCase):
             self.assertEqual(fk_errors, [])
 
             # Idempotent re-run succeeds with 0 applied and 7 skipped
-            r7_repeat = MigrationRunner(db, DEFAULT_MIGRATIONS).migrate(create_backup=False)
+            r7_repeat = MigrationRunner(db, m1_to_7).migrate(create_backup=False)
             self.assertEqual(r7_repeat.applied_versions, [])
             self.assertEqual(r7_repeat.skipped_versions, [1, 2, 3, 4, 5, 6, 7])
             self.assertEqual(MIGRATION_007.version, 7)

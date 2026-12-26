@@ -274,7 +274,7 @@ class TestPkg3iGraphAndReport(unittest.TestCase):
         # Switch TR -> EN -> TR preserves graph nodes & tab/button labels
         self.win.i18n_controller.set_language("en")
         self.app.processEvents()
-        self.assertIn("Relationship Graph", ap.detail_tabs.tabText(5))
+        self.assertIn("Graph", ap.detail_tabs.tabText(5))
         self.assertIn("Export HTML Report", ap.export_html_btn.text())
         self.assertIsNotNone(gv.graph_data)
         self.assertGreaterEqual(len(gv.graph_data.nodes), 2)

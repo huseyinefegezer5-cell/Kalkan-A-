@@ -1,7 +1,7 @@
 """Read-only styled table widget with pill badge delegate for risk and status columns."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -57,6 +57,20 @@ class BadgeDelegate(QStyledItemDelegate):
         except ValueError:
             pass
         return self._tokens.subtle_bg, self._tokens.text_secondary, self._tokens.border_hairline
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        base = super().sizeHint(option, index)
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "").strip()
+        if not text:
+            return base
+        font = QFont(option.font)
+        font.setPointSize(9)
+        font.setWeight(QFont.Weight.DemiBold)
+        fm = option.fontMetrics if hasattr(option, "fontMetrics") else None
+        from PySide6.QtGui import QFontMetrics
+
+        width = QFontMetrics(font).horizontalAdvance(text) + 36
+        return QSize(max(base.width(), width, 82), max(base.height(), 32))
 
     def paint(self, painter: QPainter, option, index) -> None:  # noqa: N802
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "").strip()

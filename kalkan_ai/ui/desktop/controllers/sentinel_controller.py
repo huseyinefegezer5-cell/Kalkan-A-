@@ -359,14 +359,26 @@ class ActiveSentinelController(QObject):
             self.alert_raised.emit(safe_title, safe_body)
 
         if self._config.tray_notifications:
-            tray = getattr(self._window, "tray_icon", None)
-            if tray is not None and tray.isVisible():
-                tray.showMessage(
+            tray_mgr = getattr(self._window, "tray_manager", None)
+            if tray_mgr is not None and hasattr(tray_mgr, "notify"):
+                sev = str(getattr(report, "risk_level", "high") or "high").strip().lower()
+                if sev not in {"high", "critical"}:
+                    sev = "high"
+                tray_mgr.notify(
                     safe_title,
                     safe_body,
-                    QSystemTrayIcon.MessageIcon.Warning,
-                    5000,
+                    severity=sev,
+                    event_key=f"sentinel:{getattr(report, 'sha256', safe_title)}",
                 )
+            else:
+                tray = getattr(self._window, "tray_icon", None)
+                if tray is not None and tray.isVisible():
+                    tray.showMessage(
+                        safe_title,
+                        safe_body,
+                        QSystemTrayIcon.MessageIcon.Warning,
+                        5000,
+                    )
             if hasattr(self._window, "show_toast"):
                 self._window.show_toast(f"{safe_title}: {safe_body}", level="warning")
         return True

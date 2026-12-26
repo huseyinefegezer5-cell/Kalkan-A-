@@ -194,11 +194,11 @@ class TestPkg3jFullI18nAndGuide(unittest.TestCase):
         self.assertTrue(lp.subtitle_label.wordWrap())
         self.assertGreaterEqual(lp.table_card.minimumHeight(), 200)
 
-        # Qt mnemonic '&' escaping verified on tabs containing '&'
-        self.assertEqual(ap.detail_tabs.tabText(0), "Summary && Analysis")
-        self.assertEqual(ap.detail_tabs.tabText(1), "IOC && CVE Evidence")
+        # Qt mnemonic '&' escaping verified on compact tabs containing '&'
+        self.assertEqual(ap.detail_tabs.tabText(0), "Summary")
+        self.assertEqual(ap.detail_tabs.tabText(1), "IOC && CVE")
         self.assertEqual(ap.detail_tabs.tabText(3), "Workflow && Notes")
-        self.assertIn("&&", ap.detail_tabs.tabText(4))
+        self.assertEqual(ap.detail_tabs.tabText(4), "MITRE")
         self.assertEqual(self.win.cve_page.intel_tabs.tabText(0), "CVE && NVD / KEV")
 
 

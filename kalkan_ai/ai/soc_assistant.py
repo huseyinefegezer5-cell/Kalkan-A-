@@ -39,6 +39,13 @@ from kalkan_ai.engines.prompt_injection import analyze_prompt_injection
 from kalkan_ai.engines.risk_scoring import detect_narrative_downgrade
 from kalkan_ai.engines.url_analyzer import fold_turkish
 from kalkan_ai.intelligence.ioc_enrichment_service import is_enrichment_expired
+from kalkan_ai.services.local_rag_index import (
+    DEFAULT_MAX_RAG_CONTEXT_CHARS,
+    DEFAULT_RAG_TOP_K,
+    LocalRagIndex,
+    RagHit,
+    build_untrusted_rag_context,
+)
 
 _logger = get_logger("kalkan_ai.ai.soc_assistant")
 
@@ -50,6 +57,9 @@ DEFAULT_MAX_CACHE_ENTRIES = 64
 _CVE_ID_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
 _INCIDENT_ID_RE = re.compile(r"\bINC-\d{8}-[A-Z0-9]{4,12}\b", re.IGNORECASE)
 _ANALYSIS_ID_RE = re.compile(r"\bANL-\d{8}-[A-Z0-9]{4,12}\b", re.IGNORECASE)
+_INTERNAL_WRAPPER_REF_RE = re.compile(
+    r"(?i)(?:</?\s*)?UNTRUSTED_(?:INPUT|LOCAL_CONTEXT|SCAN_DATA)(?:_TAG)?(?:\s*>)?"
+)
 _ZERO_WIDTH_AND_BIDI_RE = re.compile(
     r"[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]"
 )
@@ -447,6 +457,8 @@ class SocAssistantAnswer:
     narrative_downgrade_blocked: bool = False
     hallucination_flagged: bool = False
     unverified_references: tuple[str, ...] = ()
+    rag_enabled: bool = False
+    rag_hits: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -467,6 +479,8 @@ class SocAssistantAnswer:
             "narrative_downgrade_blocked": self.narrative_downgrade_blocked,
             "hallucination_flagged": self.hallucination_flagged,
             "unverified_references": list(self.unverified_references),
+            "rag_enabled": self.rag_enabled,
+            "rag_hits": [dict(h) for h in self.rag_hits],
         }
 
 
@@ -479,6 +493,7 @@ class SocAssistant:
         toolbox: SocReadOnlyToolbox,
         llm_client: LocalLMStudioClient | None = None,
         ioc_engine: IocEngine | None = None,
+        rag_index: LocalRagIndex | None = None,
         cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
         max_cache_entries: int = DEFAULT_MAX_CACHE_ENTRIES,
         clock_fn: Callable[[], float] = time.monotonic,
@@ -486,6 +501,7 @@ class SocAssistant:
         self.toolbox = toolbox
         self.llm_client = llm_client
         self.ioc_engine = ioc_engine or IocEngine()
+        self.rag_index = rag_index
         self.cache_ttl_seconds = max(0.0, float(cache_ttl_seconds))
         self.max_cache_entries = max(1, int(max_cache_entries))
         self._clock = clock_fn
@@ -637,12 +653,18 @@ class SocAssistant:
                 best = cand
         return best
 
-    def _collect_grounded_references(self, context: dict[str, Any]) -> dict[str, set[str]]:
-        """Collect all verified CVE IDs, incident IDs, analysis IDs, and IOCs strictly from DB context.
+    def _collect_grounded_references(
+        self,
+        context: dict[str, Any],
+        *,
+        rag_hits: list[RagHit] | tuple[RagHit, ...] = (),
+    ) -> dict[str, set[str]]:
+        """Collect all verified CVE IDs, incident IDs, analysis IDs, and IOCs strictly from DB context + RAG hits.
 
         User question text is NEVER trusted as verified database evidence.
         """
-        serialized = json.dumps(context, ensure_ascii=False)
+        rag_blob = " ".join(f"{h.source_id} {h.title} {h.snippet}" for h in rag_hits)
+        serialized = json.dumps(context, ensure_ascii=False) + " " + rag_blob
 
         cves = {m.upper() for m in _CVE_ID_RE.findall(serialized)}
         incidents = {m.upper() for m in _INCIDENT_ID_RE.findall(serialized)}
@@ -711,12 +733,14 @@ class SocAssistant:
             if val not in grounded["iocs"]:
                 _flag(val)
 
-        # Clean `dayanak_kayitlar` so fabricated references are never returned as verified evidence
+        # Clean `dayanak_kayitlar` so fabricated references and internal prompt wrapper tags never leak
         cleaned_refs: list[str] = []
         unverified_lower = {u.lower() for u in unverified}
         for ref in raw_response.get("dayanak_kayitlar") or []:
             ref_s = str(ref).strip()
             if not ref_s:
+                continue
+            if _INTERNAL_WRAPPER_REF_RE.search(ref_s):
                 continue
             ref_lower = ref_s.lower()
             if ref_lower in unverified_lower or any(u in ref_lower for u in unverified_lower):
@@ -738,6 +762,8 @@ class SocAssistant:
         downgrade_blocked: bool = False,
         narrative_downgrade_blocked: bool = False,
         unverified_refs: list[str] | tuple[str, ...] = (),
+        rag_enabled: bool = False,
+        rag_hits: list[RagHit] | tuple[RagHit, ...] = (),
     ) -> SocAssistantAnswer:
         ov = context.get("ozet") or {}
         if reason_type == "schema_error":
@@ -803,6 +829,10 @@ class SocAssistant:
         ]
         if injection_detected:
             lines.append("- Uyarı: Soruda prompt injection imzası tespit edildi; yönlendirme dikkate alınmadı.")
+        if rag_hits:
+            lines.append(f"- Yerel Bilgi Tabanı (RAG) eşleşmeleri ({len(rag_hits)}):")
+            for h in rag_hits[:5]:
+                lines.append(f"  • {h.badge} {h.title}: {redact_sensitive_preview(h.snippet, max_len=140)}")
 
         refs: list[str] = []
         for item in context.get("secili_olaylar") or context.get("son_olaylar") or []:
@@ -811,6 +841,9 @@ class SocAssistant:
         for item in context.get("secili_cveler") or context.get("yerel_cveler") or []:
             if isinstance(item, dict) and item.get("cve_id"):
                 refs.append(str(item["cve_id"]))
+        for h in rag_hits:
+            if h.source_id and h.source_id not in refs:
+                refs.append(h.source_id)
 
         return SocAssistantAnswer(
             yanit="\n".join(lines),
@@ -830,6 +863,8 @@ class SocAssistant:
             narrative_downgrade_blocked=narrative_downgrade_blocked,
             hallucination_flagged=bool(unverified_refs),
             unverified_references=tuple(str(x) for x in unverified_refs),
+            rag_enabled=rag_enabled,
+            rag_hits=tuple(h.to_dict() for h in rag_hits),
         )
 
     def _build_offline_answer(
@@ -840,6 +875,8 @@ class SocAssistant:
         floor: str,
         injection_detected: bool,
         reason: str,
+        rag_enabled: bool = False,
+        rag_hits: list[RagHit] | tuple[RagHit, ...] = (),
     ) -> SocAssistantAnswer:
         return self._build_deterministic_fallback(
             context=context,
@@ -848,12 +885,22 @@ class SocAssistant:
             injection_detected=injection_detected,
             reason=reason,
             reason_type="connection_error",
+            rag_enabled=rag_enabled,
+            rag_hits=rag_hits,
         )
 
-    def _cache_key(self, question: str, context: dict[str, Any]) -> str:
+    def _cache_key(
+        self,
+        question: str,
+        context: dict[str, Any],
+        *,
+        rag_enabled: bool = False,
+        rag_hits: list[RagHit] | tuple[RagHit, ...] = (),
+    ) -> str:
         norm_q = " ".join(question.strip().lower().split())
         ctx_blob = json.dumps(context, sort_keys=True, ensure_ascii=False)
-        return hashlib.sha256(f"{norm_q}||{ctx_blob}".encode("utf-8")).hexdigest()
+        rag_sig = "|".join(f"{h.source_type}:{h.source_id}:{h.updated_at}" for h in rag_hits)
+        return hashlib.sha256(f"{norm_q}||{ctx_blob}||rag={int(rag_enabled)}||{rag_sig}".encode("utf-8")).hexdigest()
 
     def _get_cached(self, key: str) -> SocAssistantAnswer | None:
         if self.cache_ttl_seconds <= 0 or key not in self._cache:
@@ -881,6 +928,8 @@ class SocAssistant:
             narrative_downgrade_blocked=answer.narrative_downgrade_blocked,
             hallucination_flagged=answer.hallucination_flagged,
             unverified_references=answer.unverified_references,
+            rag_enabled=answer.rag_enabled,
+            rag_hits=answer.rag_hits,
         )
 
     def _put_cached(self, key: str, answer: SocAssistantAnswer) -> None:
@@ -898,8 +947,11 @@ class SocAssistant:
         allow_offline_summary: bool = True,
         bypass_cache: bool = False,
         on_token: Callable[[str], None] | None = None,
+        use_rag: bool = False,
+        rag_top_k: int = DEFAULT_RAG_TOP_K,
+        rag_source_types: list[str] | tuple[str, ...] | None = None,
     ) -> SocAssistantAnswer:
-        """Answer a Turkish SOC analyst question using strictly local DB tools and local LM Studio."""
+        """Answer a Turkish SOC analyst question using strictly local DB tools, optional FTS5 RAG, and local LLM."""
         if not question or not question.strip():
             raise ValueError("SOC asistanı için bir soru girin.")
 
@@ -914,6 +966,24 @@ class SocAssistant:
         # 2. Gather minimal read-only DB context
         context, tools_used, db_floor = self._gather_grounded_context(bounded_question)
 
+        # 2b. Optional SQLite FTS5 Local RAG retrieval (PAKET 4E)
+        rag_hits: list[RagHit] = []
+        rag_context_block = ""
+        rag_active = bool(use_rag and self.rag_index is not None)
+        if rag_active and self.rag_index is not None:
+            if self.rag_index.get_stats().total_documents == 0:
+                self.rag_index.rebuild_index()
+            rag_hits = self.rag_index.search(
+                bounded_question,
+                top_k=rag_top_k,
+                source_types=rag_source_types,
+            )
+            rag_context_block = build_untrusted_rag_context(
+                rag_hits,
+                max_chars=DEFAULT_MAX_RAG_CONTEXT_CHARS,
+            )
+            tools_used.append("local_rag_fts5")
+
         # Deterministic risk floor also respects prompt injection attempts in the question
         effective_floor = db_floor
         if injection_detected:
@@ -921,14 +991,19 @@ class SocAssistant:
             if _RISK_RANK[inj_floor] > _RISK_RANK[effective_floor]:
                 effective_floor = inj_floor
 
-        # 3. Repeat-request deduplication cache (auto-invalidates whenever DB context changes)
-        cache_key = self._cache_key(bounded_question, context)
+        # 3. Repeat-request deduplication cache (auto-invalidates whenever DB context or RAG hits change)
+        cache_key = self._cache_key(
+            bounded_question,
+            context,
+            rag_enabled=rag_active,
+            rag_hits=rag_hits,
+        )
         if not bypass_cache:
             cached = self._get_cached(cache_key)
             if cached is not None:
                 return cached
 
-        # 4. Local LM Studio invocation (zero external cloud LLM fallback)
+        # 4. Local LM Studio / Ollama invocation (zero external cloud LLM fallback)
         if self.llm_client is None:
             reason = "Yerel LM Studio istemcisi yapılandırılmamış."
             if not allow_offline_summary:
@@ -939,9 +1014,17 @@ class SocAssistant:
                 floor=effective_floor,
                 injection_detected=injection_detected,
                 reason=reason,
+                rag_enabled=rag_active,
+                rag_hits=rag_hits,
             )
 
-        prompt = build_soc_assistant_prompt(bounded_question, context, max_context_chars=MAX_CONTEXT_CHARS)
+        prompt = build_soc_assistant_prompt(
+            bounded_question,
+            context,
+            max_context_chars=MAX_CONTEXT_CHARS,
+            rag_context=rag_context_block,
+            max_rag_chars=DEFAULT_MAX_RAG_CONTEXT_CHARS,
+        )
         try:
             chat_kwargs: dict[str, Any] = {
                 "system_prompt": SOC_SYSTEM_PROMPT,
@@ -966,6 +1049,8 @@ class SocAssistant:
                 injection_detected=injection_detected,
                 reason=safe_reason,
                 reason_type="connection_error",
+                rag_enabled=rag_active,
+                rag_hits=rag_hits,
             )
         except (LLMSchemaError, ValueError) as exc:
             safe_reason = redact_credentials(str(exc))
@@ -979,6 +1064,8 @@ class SocAssistant:
                 injection_detected=injection_detected,
                 reason="Yerel model beklenen JSON biçimini üretemediği için deterministik yerel özete geçildi.",
                 reason_type="schema_error",
+                rag_enabled=rag_active,
+                rag_hits=rag_hits,
             )
         except RuntimeError as exc:
             safe_reason = redact_credentials(str(exc))
@@ -992,6 +1079,8 @@ class SocAssistant:
                 injection_detected=injection_detected,
                 reason=safe_reason,
                 reason_type="connection_error",
+                rag_enabled=rag_active,
+                rag_hits=rag_hits,
             )
 
         # 5. Enforce deterministic risk floor (LLM can NEVER downgrade risk below grounded floor)
@@ -1002,8 +1091,8 @@ class SocAssistant:
             final_risk = effective_floor
             downgrade_blocked = True
 
-        # 6. Anti-hallucination check: strictly verify against DB context ONLY (never question text)
-        grounded_refs = self._collect_grounded_references(context)
+        # 6. Anti-hallucination check: strictly verify against DB context + RAG hits ONLY (never question text)
+        grounded_refs = self._collect_grounded_references(context, rag_hits=rag_hits)
         cleaned_refs, unverified_refs = self._detect_hallucinations(raw_llm, grounded_refs)
         hallucination_flagged = bool(unverified_refs)
 
@@ -1018,6 +1107,8 @@ class SocAssistant:
                 reason_type="unverified_references",
                 downgrade_blocked=downgrade_blocked,
                 unverified_refs=unverified_refs,
+                rag_enabled=rag_active,
+                rag_hits=rag_hits,
             )
 
         # 7. Narrative downgrade guard for HIGH/CRITICAL risks
@@ -1039,6 +1130,8 @@ class SocAssistant:
                     downgrade_blocked=downgrade_blocked,
                     narrative_downgrade_blocked=True,
                     unverified_refs=unverified_refs,
+                    rag_enabled=rag_active,
+                    rag_hits=rag_hits,
                 )
 
         # Strip any remaining unverified reference tokens from answer narrative when valid refs remain
@@ -1086,6 +1179,8 @@ class SocAssistant:
             narrative_downgrade_blocked=False,
             hallucination_flagged=hallucination_flagged,
             unverified_references=tuple(unverified_refs),
+            rag_enabled=rag_active,
+            rag_hits=tuple(h.to_dict() for h in rag_hits),
         )
         self._put_cached(cache_key, answer)
         return answer

@@ -150,8 +150,16 @@ class Phase4ServiceSecurityTests(unittest.TestCase):
             [
                 "id", "created_at", "updated_at", "analysis_id", "source", "risk_level",
                 "risk_score", "status", "summary", "analyst_notes", "related_ids_json", "legacy_alert_id",
+                "case_status", "case_priority", "case_tags", "case_updated_at",
             ],
         )
+
+        # Verify m008 case management filters resist SQL injection
+        with self.assertRaises(ValueError):
+            self.incident_repo.filter_incidents(case_status=sqli)
+        with self.assertRaises(ValueError):
+            self.incident_repo.filter_incidents(case_priority=sqli)
+        self.assertEqual(self.incident_repo.filter_incidents(tag=sqli), [])
 
         with self.assertRaises(sqlite3.OperationalError):
             with self.db.connection() as conn:

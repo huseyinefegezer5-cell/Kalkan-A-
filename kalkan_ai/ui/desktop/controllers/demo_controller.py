@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import warnings
 from PySide6.QtCore import QObject, Signal
 
 from kalkan_ai.ai import SocAssistant, SocReadOnlyToolbox
@@ -37,7 +38,7 @@ from kalkan_ai.intelligence import (
     OfflineFeedImporter,
     ThreatIntelCredentialStore,
 )
-from kalkan_ai.services import AnalysisService, DemoSeedService, ReportingService
+from kalkan_ai.services import AnalysisService, DemoSeedService, LocalRagIndex, ReportingService
 
 _logger = get_logger("kalkan_ai.ui.desktop.controllers.demo_controller")
 
@@ -112,6 +113,7 @@ class ServiceBundle:
     threat_credential_store: ThreatIntelCredentialStore
     ioc_enrichment_service: IocEnrichmentService
     soc_toolbox: SocReadOnlyToolbox
+    rag_index: LocalRagIndex
     soc_assistant: SocAssistant
     endpoint_analyzer: EndpointHealthAnalyzer
 
@@ -180,6 +182,7 @@ class DemoModeController(QObject):
             threat_credential_store=window.threat_credential_store,
             ioc_enrichment_service=window.ioc_enrichment_service,
             soc_toolbox=window.soc_toolbox,
+            rag_index=window.rag_index,
             soc_assistant=window.soc_assistant,
             endpoint_analyzer=window.endpoint_analyzer,
         )
@@ -247,7 +250,14 @@ class DemoModeController(QObject):
             cve_repo=cve_repo,
             threat_intel_repo=threat_intel_repo,
         )
-        soc_assistant = SocAssistant(toolbox=soc_toolbox, llm_client=w.llm_client)
+        rag_index = LocalRagIndex(
+            demo_db,
+            incident_repo=incident_repo,
+            cve_repo=cve_repo,
+            rule_engine_provider=lambda: w.endpoint_soc.get_rule_engine() if hasattr(w, "endpoint_soc") else None,
+        )
+        rag_index.rebuild_index()
+        soc_assistant = SocAssistant(toolbox=soc_toolbox, llm_client=w.llm_client, rag_index=rag_index)
         endpoint_analyzer = EndpointHealthAnalyzer(
             inventory_collector=SystemInventoryCollector(inventory_repo=inventory_repo),
             security_collector=WindowsSecurityCollector(),
@@ -273,6 +283,7 @@ class DemoModeController(QObject):
             threat_credential_store=threat_credential_store,
             ioc_enrichment_service=ioc_enrichment_service,
             soc_toolbox=soc_toolbox,
+            rag_index=rag_index,
             soc_assistant=soc_assistant,
             endpoint_analyzer=endpoint_analyzer,
         )
@@ -298,6 +309,7 @@ class DemoModeController(QObject):
         w.threat_credential_store = bundle.threat_credential_store
         w.ioc_enrichment_service = bundle.ioc_enrichment_service
         w.soc_toolbox = bundle.soc_toolbox
+        w.rag_index = bundle.rag_index
         w.soc_assistant = bundle.soc_assistant
         w.endpoint_analyzer = bundle.endpoint_analyzer
 
@@ -306,6 +318,8 @@ class DemoModeController(QObject):
             w.theme_manager.rebind_settings_repo(bundle.settings_repo)
         if hasattr(w, "i18n_controller") and hasattr(w.i18n_controller, "rebind_settings_repo"):
             w.i18n_controller.rebind_settings_repo(bundle.settings_repo)
+        if hasattr(w, "tray_prefs") and hasattr(w.tray_prefs, "rebind_settings_repo"):
+            w.tray_prefs.rebind_settings_repo(bundle.settings_repo, is_demo=is_demo)
         if hasattr(w, "analysis_tools") and hasattr(w.analysis_tools, "rebind_repositories"):
             w.analysis_tools.rebind_repositories(
                 ioc_repo=bundle.ioc_repo,
@@ -481,7 +495,9 @@ class DemoModeController(QObject):
     def disconnect_all(self) -> None:
         """Safely disconnect all receivers from demo_mode_changed during window teardown."""
         try:
-            self.demo_mode_changed.disconnect()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                self.demo_mode_changed.disconnect()
         except (RuntimeError, TypeError):
             pass
 
