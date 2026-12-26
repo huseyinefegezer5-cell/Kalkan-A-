@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from kalkan_ai.core.config import default_data_dir
+from kalkan_ai.engines.clickfix_normalizer import normalize_clickfix_text
 
 VALID_TARGETS: frozenset[str] = frozenset({"event_log", "process", "email", "file"})
 VALID_SEVERITIES: frozenset[str] = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
@@ -411,6 +412,66 @@ def builtin_soc_rules() -> tuple[CustomRule, ...]:
                 "regex:(?:hxxps?://|https?://)",
             ),
         ),
+        CustomRule(
+            id="KALKAN-CLICKFIX-010",
+            title="ClickFix Win+X / Win+R or Fake CAPTCHA Social Engineering",
+            description="Detects ClickFix lures instructing users to press Win+X/Win+R or complete fake CAPTCHA via clipboard command execution.",
+            target="email",
+            severity="HIGH",
+            mitre_technique="T1204.004",
+            enabled=True,
+            builtin=True,
+            match_mode="all_of",
+            patterns=(
+                "regex:(?:win(?:dows)?(?:\\s+(?:key|tu[sş]u))?\\s*\\+\\s*[xr]|i\\s+am\\s+not\\s+a\\s+robot|ben\\s+robot\\s+de[gğ]ilim|verify\\s+you\\s+are\\s+human|verification\\s+steps)",
+                "regex:(?:ctrl\\s*\\+\\s*v|powershell|mshta|msiexec|terminal|komut\\s+istemi|cmd\\.exe\\s*/[ck]|yap[iı][sş]t[iı]r)",
+            ),
+        ),
+        CustomRule(
+            id="KALKAN-MSIEXEC-011",
+            title="Obfuscated or Remote MSIExec Package Execution",
+            description="Detects msiexec.exe executing remote HTTP/HTTPS/UNC MSI packages or obfuscated quiet installs.",
+            target="event_log",
+            severity="HIGH",
+            mitre_technique="T1218.007",
+            enabled=True,
+            builtin=True,
+            match_mode="all_of",
+            patterns=(
+                "regex:\\bmsiexec(?:\\.exe)?\\b",
+                "regex:(?:https?://|\\\\\\\\[a-z0-9_.-]+\\\\|/[iq](?:n|uiet)?\\b[^\\r\\n]{0,120}\\.msi\\b)",
+            ),
+        ),
+        CustomRule(
+            id="KALKAN-ETHER-012",
+            title="EtherHiding / Smart-Contract JSON-RPC Payload Retrieval",
+            description="Detects smart-contract RPC calls (eth_call/eth_getCode) used in EtherHiding payload staging.",
+            target="event_log",
+            severity="HIGH",
+            mitre_technique="T1102",
+            enabled=True,
+            builtin=True,
+            match_mode="all_of",
+            patterns=(
+                "regex:\\b(?:eth_call|eth_getCode|eth_getStorageAt)\\b",
+                "regex:(?:0x[0-9a-f]{40}|bsc-dataseed|infura\\.io|rpc\\.ankr\\.com|cloudflare-eth|jsonrpc)",
+            ),
+        ),
+        CustomRule(
+            id="KALKAN-VSCODE-013",
+            title="Malicious .vscode/tasks.json folderOpen Auto-Execution",
+            description="Detects VS Code tasks.json configured with runOn: folderOpen combined with shell/download commands.",
+            target="file",
+            severity="HIGH",
+            mitre_technique="T1204.002",
+            enabled=True,
+            builtin=True,
+            match_mode="all_of",
+            patterns=(
+                "regex:\"runOn\"\\s*:\\s*\"folderOpen\"",
+                "regex:(?:powershell|pwsh|cmd|bash|sh|curl|wget|mshta|msiexec|certutil|python|node)",
+            ),
+        ),
     )
 
 
@@ -422,6 +483,20 @@ def _match_single_pattern(pattern: str, text: str, text_lower: str) -> bool:
         except re.error:
             return False
     return pattern.lower() in text_lower
+
+
+def _prepare_eval_views(bounded: str) -> tuple[str, str, str, str]:
+    """Return raw and ClickFix/Unicode-normalized text views for bypass-resistant matching."""
+    norm = normalize_clickfix_text(bounded).normalized_text
+    return bounded, bounded.lower(), norm, norm.lower()
+
+
+def _matches_any_view(pattern: str, raw: str, raw_low: str, norm: str, norm_low: str) -> bool:
+    if _match_single_pattern(pattern, raw, raw_low):
+        return True
+    if norm != raw and _match_single_pattern(pattern, norm, norm_low):
+        return True
+    return False
 
 
 class CustomRuleEngine:
@@ -517,7 +592,7 @@ class CustomRuleEngine:
             bounded = raw_bytes[:MAX_INPUT_BYTES].decode("utf-8", errors="ignore")
         else:
             bounded = text
-        bounded_lower = bounded.lower()
+        raw_view, raw_lower, norm_view, norm_lower = _prepare_eval_views(bounded)
 
         # Check exclusion patterns first
         for npat in rule.not_patterns:
@@ -533,7 +608,7 @@ class CustomRuleEngine:
                     elapsed_ms=(time.monotonic() - t0) * 1000.0,
                     timed_out=True,
                 )
-            if _match_single_pattern(npat, bounded, bounded_lower):
+            if _matches_any_view(npat, raw_view, raw_lower, norm_view, norm_lower):
                 return DryRunResult(
                     matched=False,
                     rule_id=rule.id,
@@ -560,7 +635,7 @@ class CustomRuleEngine:
                     elapsed_ms=(time.monotonic() - t0) * 1000.0,
                     timed_out=True,
                 )
-            if _match_single_pattern(pat, bounded, bounded_lower):
+            if _matches_any_view(pat, raw_view, raw_lower, norm_view, norm_lower):
                 hit_pats.append(pat)
 
         matched = (
@@ -591,19 +666,19 @@ class CustomRuleEngine:
             bounded = raw_bytes[:MAX_INPUT_BYTES].decode("utf-8", errors="ignore")
         else:
             bounded = text
-        bounded_lower = bounded.lower()
+        raw_view, raw_lower, norm_view, norm_lower = _prepare_eval_views(bounded)
 
         matches: list[RuleMatch] = []
         for rule in self._rules.values():
             if not rule.enabled or rule.target != t:
                 continue
             # Check exclusions first
-            if any(_match_single_pattern(np, bounded, bounded_lower) for np in rule.not_patterns):
+            if any(_matches_any_view(np, raw_view, raw_lower, norm_view, norm_lower) for np in rule.not_patterns):
                 continue
 
             hit_patterns: list[str] = []
             for pat in rule.patterns:
-                if _match_single_pattern(pat, bounded, bounded_lower):
+                if _matches_any_view(pat, raw_view, raw_lower, norm_view, norm_lower):
                     hit_patterns.append(pat)
 
             matched = (

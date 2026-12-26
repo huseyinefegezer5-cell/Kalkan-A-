@@ -36,6 +36,12 @@ from kalkan_ai.database.repositories.ioc_repo import IocRepository
 from kalkan_ai.database.repositories.threat_intel_repo import ThreatIntelRepository
 from kalkan_ai.engines.ioc_engine import IocEngine
 from kalkan_ai.engines.prompt_injection import analyze_prompt_injection
+from kalkan_ai.engines.prompt_rag_shield import (
+    detect_prompt_rag_injection,
+    mask_for_local_llm,
+    sanitize_exception_for_log,
+    sanitize_llm_output_for_render,
+)
 from kalkan_ai.engines.risk_scoring import detect_narrative_downgrade
 from kalkan_ai.engines.url_analyzer import fold_turkish
 from kalkan_ai.intelligence.ioc_enrichment_service import is_enrichment_expired
@@ -459,6 +465,10 @@ class SocAssistantAnswer:
     unverified_references: tuple[str, ...] = ()
     rag_enabled: bool = False
     rag_hits: tuple[dict[str, Any], ...] = ()
+    rag_injection_detected: bool = False
+    pii_masked_count: int = 0
+    pii_masked_breakdown: dict[str, int] = field(default_factory=dict)
+    render_sanitized_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -481,6 +491,10 @@ class SocAssistantAnswer:
             "unverified_references": list(self.unverified_references),
             "rag_enabled": self.rag_enabled,
             "rag_hits": [dict(h) for h in self.rag_hits],
+            "rag_injection_detected": self.rag_injection_detected,
+            "pii_masked_count": self.pii_masked_count,
+            "pii_masked_breakdown": dict(self.pii_masked_breakdown),
+            "render_sanitized_count": self.render_sanitized_count,
         }
 
 
@@ -930,6 +944,10 @@ class SocAssistant:
             unverified_references=answer.unverified_references,
             rag_enabled=answer.rag_enabled,
             rag_hits=answer.rag_hits,
+            rag_injection_detected=answer.rag_injection_detected,
+            pii_masked_count=answer.pii_masked_count,
+            pii_masked_breakdown=dict(answer.pii_masked_breakdown),
+            render_sanitized_count=answer.render_sanitized_count,
         )
 
     def _put_cached(self, key: str, answer: SocAssistantAnswer) -> None:
@@ -958,17 +976,25 @@ class SocAssistant:
         bounded_question = question.strip()[:MAX_QUESTION_CHARS]
         was_truncated = len(question.strip()) > MAX_QUESTION_CHARS
 
-        # 1. Check for prompt injection in the question BEFORE calling LLM
+        # 1. Check for prompt injection (including Unicode/BiDi/homoglyph evasion) BEFORE calling LLM
         std_l, tr_l = fold_turkish(bounded_question)
         inj = analyze_prompt_injection(bounded_question, std_l, tr_l, has_other_risk_signals=False)
-        injection_detected = bool(inj["matches"] or inj["has_tag_escape"] or inj["verdict_override"])
+        shield_q = detect_prompt_rag_injection(bounded_question, source="user_question")
+        injection_detected = bool(
+            inj["matches"] or inj["has_tag_escape"] or inj["verdict_override"] or shield_q.detected
+        )
+
+        # 1b. Pre-LLM GenAI data-leakage masking (PII / API keys / bearer tokens / private IPv4)
+        mask_res = mask_for_local_llm(bounded_question, max_chars=MAX_QUESTION_CHARS)
+        masked_question = mask_res.masked_text
 
         # 2. Gather minimal read-only DB context
         context, tools_used, db_floor = self._gather_grounded_context(bounded_question)
 
-        # 2b. Optional SQLite FTS5 Local RAG retrieval (PAKET 4E)
+        # 2b. Optional SQLite FTS5 Local RAG retrieval (PAKET 4E + PAKET 7C indirect RAG shield)
         rag_hits: list[RagHit] = []
         rag_context_block = ""
+        rag_injection_detected = False
         rag_active = bool(use_rag and self.rag_index is not None)
         if rag_active and self.rag_index is not None:
             if self.rag_index.get_stats().total_documents == 0:
@@ -978,16 +1004,34 @@ class SocAssistant:
                 top_k=rag_top_k,
                 source_types=rag_source_types,
             )
+            for hit in rag_hits:
+                rag_shield = detect_prompt_rag_injection(
+                    f"{hit.title}\n{hit.snippet}",
+                    source=f"rag:{hit.source_type}",
+                )
+                if rag_shield.detected:
+                    rag_injection_detected = True
+                    injection_detected = True
             rag_context_block = build_untrusted_rag_context(
                 rag_hits,
                 max_chars=DEFAULT_MAX_RAG_CONTEXT_CHARS,
             )
             tools_used.append("local_rag_fts5")
 
-        # Deterministic risk floor also respects prompt injection attempts in the question
+        # Deterministic risk floor also respects prompt/RAG injection attempts
         effective_floor = db_floor
         if injection_detected:
-            inj_floor = "HIGH" if (inj["has_tag_escape"] or inj["verdict_override"]) else "MEDIUM"
+            inj_floor = (
+                "HIGH"
+                if (
+                    inj["has_tag_escape"]
+                    or inj["verdict_override"]
+                    or shield_q.tag_breakout
+                    or shield_q.verdict_override
+                    or rag_injection_detected
+                )
+                else "MEDIUM"
+            )
             if _RISK_RANK[inj_floor] > _RISK_RANK[effective_floor]:
                 effective_floor = inj_floor
 
@@ -1019,7 +1063,7 @@ class SocAssistant:
             )
 
         prompt = build_soc_assistant_prompt(
-            bounded_question,
+            masked_question,
             context,
             max_context_chars=MAX_CONTEXT_CHARS,
             rag_context=rag_context_block,
@@ -1038,7 +1082,7 @@ class SocAssistant:
                 **chat_kwargs,
             )
         except LLMConnectionError as exc:
-            safe_reason = redact_credentials(str(exc))
+            safe_reason = sanitize_exception_for_log(redact_credentials(str(exc)))
             _logger.warning("SOC Asistanı yerel LLM bağlantı hatası: %s", safe_reason)
             if not allow_offline_summary:
                 raise
@@ -1053,7 +1097,7 @@ class SocAssistant:
                 rag_hits=rag_hits,
             )
         except (LLMSchemaError, ValueError) as exc:
-            safe_reason = redact_credentials(str(exc))
+            safe_reason = sanitize_exception_for_log(redact_credentials(str(exc)))
             _logger.warning("SOC Asistanı yerel LLM şema/JSON hatası: %s", safe_reason)
             if not allow_offline_summary:
                 raise
@@ -1068,7 +1112,7 @@ class SocAssistant:
                 rag_hits=rag_hits,
             )
         except RuntimeError as exc:
-            safe_reason = redact_credentials(str(exc))
+            safe_reason = sanitize_exception_for_log(redact_credentials(str(exc)))
             _logger.warning("SOC Asistanı yerel LLM çalışma zamanı hatası: %s", safe_reason)
             if not allow_offline_summary:
                 raise
@@ -1134,6 +1178,18 @@ class SocAssistant:
                     rag_hits=rag_hits,
                 )
 
+        # 7b. Output render sanitization ("Render = Dış İstek" protection) BEFORE unverified-ref token scrub
+        # so Markdown external images ![alt](https://...) are cleanly neutralized rather than left as broken syntax.
+        render_yanit = sanitize_llm_output_for_render(yanit_text)
+        yanit_text = render_yanit.safe_text
+        render_blocked = render_yanit.blocked_count
+        clean_steps: list[str] = []
+        for s in steps:
+            rs = sanitize_llm_output_for_render(s)
+            clean_steps.append(rs.safe_text)
+            render_blocked += rs.blocked_count
+        steps = tuple(clean_steps)
+
         # Strip any remaining unverified reference tokens from answer narrative when valid refs remain
         if hallucination_flagged:
             for bad_ref in unverified_refs:
@@ -1162,6 +1218,9 @@ class SocAssistant:
                 + ", ".join(unverified_refs[:5])
             )
 
+        if rag_injection_detected:
+            uncertainty_parts.append("RAG bağlamında dolaylı prompt injection kalıbı tespit edildi ve izole edildi.")
+
         answer = SocAssistantAnswer(
             yanit=yanit_text,
             risk_degerlendirmesi=final_risk,
@@ -1181,6 +1240,10 @@ class SocAssistant:
             unverified_references=tuple(unverified_refs),
             rag_enabled=rag_active,
             rag_hits=tuple(h.to_dict() for h in rag_hits),
+            rag_injection_detected=rag_injection_detected,
+            pii_masked_count=mask_res.total_masked,
+            pii_masked_breakdown=dict(mask_res.counts_by_type),
+            render_sanitized_count=render_blocked,
         )
         self._put_cached(cache_key, answer)
         return answer

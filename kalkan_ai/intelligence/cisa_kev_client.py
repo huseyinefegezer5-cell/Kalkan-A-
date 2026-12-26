@@ -16,6 +16,7 @@ import requests
 
 from kalkan_ai.core.exceptions import KalkanError
 from kalkan_ai.core.logging import get_logger
+from kalkan_ai.intelligence.bod2604_classifier import classify_kev_bod2604
 
 _logger = get_logger("kalkan_ai.intelligence.cisa_kev")
 
@@ -67,7 +68,9 @@ def parse_kev_payload(payload: Any) -> KevFeedSnapshot:
         cve_id = str(item.get("cveID") or "").strip().upper()
         if not cve_id.startswith("CVE-"):
             continue
-        entries[cve_id] = item
+        enriched = dict(item)
+        enriched["bod_26_04"] = classify_kev_bod2604(item).to_dict()
+        entries[cve_id] = enriched
     return KevFeedSnapshot(
         entries=entries,
         date_released=str(payload.get("dateReleased") or ""),

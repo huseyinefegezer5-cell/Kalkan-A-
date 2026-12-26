@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from kalkan_ai.engines.prompt_rag_shield import sanitize_llm_output_for_render
 from kalkan_ai.ui.desktop.helpers import (
     elide_text,
     escape_qt_mnemonic,
@@ -73,8 +74,8 @@ class AssistantPage(QWidget):
         # Composer Card
         self.composer_card = GlassCard(elevated=True)
         cc_l = QVBoxLayout(self.composer_card)
-        cc_l.setContentsMargins(18, 14, 18, 14)
-        cc_l.setSpacing(10)
+        cc_l.setContentsMargins(18, 16, 18, 16)
+        cc_l.setSpacing(12)
 
         # Quick suggestion pills (compact labels fit 980px cleanly; click fills full question)
         quick_row = QHBoxLayout()
@@ -141,28 +142,44 @@ class AssistantPage(QWidget):
         # Grounded Answer Card
         self.answer_card = GlassCard(elevated=True)
         ac_l = QVBoxLayout(self.answer_card)
-        ac_l.setContentsMargins(20, 16, 20, 16)
-        ac_l.setSpacing(10)
+        ac_l.setContentsMargins(20, 18, 20, 18)
+        ac_l.setSpacing(12)
 
-        ans_head = QHBoxLayout()
+        # Two-row responsive header so badge + masking pill + tools text never clip horizontally
+        ans_head = QVBoxLayout()
+        ans_head.setSpacing(6)
+        ans_top_row = QHBoxLayout()
+        ans_top_row.setSpacing(10)
         self.risk_badge = QLabel("HAZIR")
         self.risk_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.risk_badge.setMinimumWidth(104)
         self.risk_badge.setFixedHeight(28)
-        ans_head.addWidget(self.risk_badge)
+        ans_top_row.addWidget(self.risk_badge)
+
+        self.masking_badge_label = QLabel("")
+        self.masking_badge_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.masking_badge_label.setProperty("role", "caption")
+        self.masking_badge_label.setWordWrap(True)
+        self.masking_badge_label.hide()
+        ans_top_row.addWidget(self.masking_badge_label, 1)
+        ans_top_row.addStretch(0)
+        ans_head.addLayout(ans_top_row)
 
         self.meta_label = QLabel("Salt okunur yerel sorgu araçları hazır.")
         self.meta_label.setTextFormat(Qt.TextFormat.PlainText)
         self.meta_label.setProperty("role", "caption")
-        ans_head.addWidget(self.meta_label, 1)
+        self.meta_label.setWordWrap(True)
+        ans_head.addWidget(self.meta_label)
         ac_l.addLayout(ans_head)
 
         self.guard_banner = QFrame()
+        self.guard_banner.setObjectName("assistantGuardBanner")
         gb_l = QVBoxLayout(self.guard_banner)
         gb_l.setContentsMargins(12, 8, 12, 8)
         self.guard_label = QLabel("")
         self.guard_label.setTextFormat(Qt.TextFormat.PlainText)
         self.guard_label.setWordWrap(True)
+        self.guard_label.setStyleSheet("border: none; background: transparent;")
         gb_l.addWidget(self.guard_label)
         self.guard_banner.hide()
         ac_l.addWidget(self.guard_banner)
@@ -175,7 +192,7 @@ class AssistantPage(QWidget):
         self.rag_sources_frame = QFrame()
         self.rag_sources_frame.setObjectName("ragSourcesFrame")
         rs_l = QVBoxLayout(self.rag_sources_frame)
-        rs_l.setContentsMargins(10, 8, 10, 8)
+        rs_l.setContentsMargins(14, 10, 14, 10)
         rs_l.setSpacing(6)
         self.rag_sources_title = QLabel("Kullanılan Yerel Kaynaklar (RAG)")
         self.rag_sources_title.setTextFormat(Qt.TextFormat.PlainText)
@@ -183,6 +200,7 @@ class AssistantPage(QWidget):
         self.rag_sources_title.setStyleSheet("border: none; background: transparent; padding: 0px;")
         rs_l.addWidget(self.rag_sources_title)
         self._rag_badges_layout = QHBoxLayout()
+        self._rag_badges_layout.setContentsMargins(2, 0, 0, 0)
         self._rag_badges_layout.setSpacing(6)
         self._rag_badges_layout.addStretch(1)
         rs_l.addLayout(self._rag_badges_layout)
@@ -388,6 +406,33 @@ class AssistantPage(QWidget):
                     "Girdide prompt injection kalıbı tespit edildi ve izole edildi.",
                 )
             )
+        if a.get("rag_injection_detected"):
+            warnings.append(
+                self._tr(
+                    "shield.rag_injection_warn",
+                    "Yerel bilgi tabanı (RAG) bağlamında dolaylı prompt injection tespit edildi ve izole edildi.",
+                )
+            )
+        if int(a.get("render_sanitized_count") or 0) > 0:
+            warnings.append(
+                self._tr(
+                    "shield.render_sanitized_warn",
+                    "Çıktıdaki harici görsel/aktif içerik güvenlik gereği etkisizleştirildi.",
+                )
+            )
+
+        masked_cnt = int(a.get("pii_masked_count") or 0)
+        if masked_cnt > 0:
+            self.masking_badge_label.setText(
+                self._tr(
+                    "shield.masking_badge",
+                    "LLM öncesi maskeleme: {count} hassas öğe korundu",
+                    count=masked_cnt,
+                )
+            )
+            self.masking_badge_label.show()
+        else:
+            self.masking_badge_label.hide()
         if a.get("llm_downgrade_blocked"):
             warnings.append(
                 self._tr(
@@ -414,9 +459,9 @@ class AssistantPage(QWidget):
 
         if warnings:
             self.guard_banner.setStyleSheet(
-                f"background-color: {t.warning_bg}; border: 1px solid {t.warning_border}; border-radius: 10px;"
+                f"QFrame#assistantGuardBanner {{ background-color: {t.warning_bg}; border: 1px solid {t.warning_border}; border-radius: 10px; }}"
             )
-            self.guard_label.setStyleSheet(f"color: {t.warning_fg}; font-size: 12.5px; background: transparent;")
+            self.guard_label.setStyleSheet(f"color: {t.warning_fg}; font-size: 12.5px; background: transparent; border: none;")
             self.guard_label.setText(" · ".join(warnings))
             self.guard_banner.show()
         else:
@@ -441,16 +486,20 @@ class AssistantPage(QWidget):
             else f"<span style='color:{t.text_muted};'>{no_refs_lbl}</span>"
         )
         steps_html = (
-            "".join(f"<li style='margin-bottom:4px;'>{html.escape(str(s))}</li>" for s in steps)
+            "".join(
+                f"<li style='margin-bottom:4px;'>{html.escape(sanitize_llm_output_for_render(str(s)).safe_text)}</li>"
+                for s in steps
+            )
             or f"<li style='color:{t.text_muted};'>{no_steps_lbl}</li>"
         )
-        unc_note = str(a.get("belirsizlik_notu") or "").strip()
+        unc_note = sanitize_llm_output_for_render(str(a.get("belirsizlik_notu") or "").strip()).safe_text
         unc_html = (
             f"<p style='color:{t.text_muted};font-size:12.5px;margin-top:10px;'><b>{note_prefix}</b> {html.escape(unc_note)}</p>"
             if unc_note
             else ""
         )
-        body_text = html.escape(str(a.get("yanit") or "")).replace("\n", "<br>")
+        safe_body = sanitize_llm_output_for_render(str(a.get("yanit") or "")).safe_text
+        body_text = html.escape(safe_body).replace("\n", "<br>")
         self.answer_browser.setHtml(
             f"<div style='font-family:Segoe UI,sans-serif;font-size:13.5px;color:{t.text_primary};line-height:1.5;'>"
             f"<p style='margin:0 0 12px 0;'>{body_text}</p>"

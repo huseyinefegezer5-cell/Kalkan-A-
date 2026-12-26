@@ -45,6 +45,7 @@ from kalkan_ai.ui.desktop.helpers import (
     escape_qt_mnemonic,
     format_timestamp_tr,
     incident_status_label_tr,
+    localize_incident_source,
     matches_search_query,
     plain_tooltip_text,
     risk_level_label_tr,
@@ -240,7 +241,7 @@ class AlertsPage(QWidget):
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setColumnWidth(2, 105)
+        self.table.setColumnWidth(2, 138)
         self.table.cellClicked.connect(self._on_row_clicked)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         tc_l.addWidget(self.table)
@@ -689,10 +690,11 @@ class AlertsPage(QWidget):
         bottom_bar.addStretch(1)
         dw_l.addLayout(bottom_bar)
 
+        self.splitter.setHandleWidth(6)
         self.splitter.addWidget(detail_wrap)
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 3)
-        self.splitter.setSizes([200, 460])
+        self.splitter.setSizes([215, 455])
         root.addWidget(self.splitter, 1)
 
         self.ack_all_btn.setEnabled(False)
@@ -829,7 +831,8 @@ class AlertsPage(QWidget):
                 id_item.setData(Qt.ItemDataRole.UserRole, rec_id)
                 self.table.setItem(row, 0, id_item)
                 self.table.setItem(row, 1, QTableWidgetItem(risk_tr))
-                self.table.setItem(row, 2, QTableWidgetItem(str(rec.get("source", ""))))
+                src_display = localize_incident_source(str(rec.get("source", "")), i18n=self._i18n, lang=lang)
+                self.table.setItem(row, 2, QTableWidgetItem(src_display))
                 self.table.setItem(row, 3, QTableWidgetItem(str(rec.get("summary", ""))))
                 self.table.setItem(row, 4, QTableWidgetItem(st_tr))
                 self.table.setItem(row, 5, QTableWidgetItem(prio_tr))
@@ -945,10 +948,11 @@ class AlertsPage(QWidget):
             self.case_priority_combo.blockSignals(False)
 
         related = ", ".join(rec.get("related_ids") or [])
+        src_display = localize_incident_source(str(rec.get("source", "")), i18n=self._i18n, lang=lang)
         meta = (
             f"{self._tr('alerts.meta_incident', 'Olay')}: {rec.get('id')} · "
-            f"{self._tr('alerts.meta_source', 'Kaynak')}: {rec.get('source')} · "
-            f"{self._tr('alerts.meta_status', 'Durum')}: {incident_status_label_tr(str(rec.get('status_code', '')))} · "
+            f"{self._tr('alerts.meta_source', 'Kaynak')}: {src_display} · "
+            f"{self._tr('alerts.meta_status', 'Durum')}: {incident_status_label_tr(str(rec.get('status_code', '')), lang=lang)} · "
             f"{self._tr('alerts.meta_case', 'Vaka')}: {case_status_label_tr(c_status, lang=lang)} · "
             f"{self._tr('alerts.meta_priority', 'Öncelik')}: {case_priority_label_tr(c_priority, lang=lang)}"
         )

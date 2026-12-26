@@ -263,6 +263,207 @@ def incident_status_label_tr(status: str, *, lang: str = "tr") -> str:
     return mapping.get(up, status or "—")
 
 
+_KNOWN_SOURCE_KEY_MAP: dict[str, str] = {
+    "manuel mesaj": "alerts.source_manual",
+    "manual": "alerts.source_manual",
+    "manual message": "alerts.source_manual",
+    "manual_message": "alerts.source_manual",
+    "e-posta": "alerts.source_email",
+    "eposta": "alerts.source_email",
+    "email": "alerts.source_email",
+    "e-mail": "alerts.source_email",
+    "dosya": "alerts.source_file",
+    "dosya analizi": "alerts.source_file",
+    "file": "alerts.source_file",
+    "file_static": "alerts.source_file",
+    "olay günlüğü": "alerts.source_event_log",
+    "olay gunlugu": "alerts.source_event_log",
+    "event log": "alerts.source_event_log",
+    "event_log": "alerts.source_event_log",
+    "aktif gözcü": "alerts.source_sentinel",
+    "aktif gozcu": "alerts.source_sentinel",
+    "active sentinel": "alerts.source_sentinel",
+    "active_sentinel": "alerts.source_sentinel",
+    "sentinel": "alerts.source_sentinel",
+    "url": "alerts.source_url",
+    "link": "alerts.source_url",
+    "watchlist": "alerts.source_watchlist",
+    "ioc watchlist": "alerts.source_watchlist",
+}
+
+_SOURCE_FALLBACK_LABELS: dict[str, tuple[str, str]] = {
+    "alerts.source_manual": ("Manuel mesaj", "Manual message"),
+    "alerts.source_email": ("E-posta", "Email"),
+    "alerts.source_file": ("Dosya", "File"),
+    "alerts.source_event_log": ("Olay Günlüğü", "Event Log"),
+    "alerts.source_sentinel": ("Aktif Gözcü", "Active Sentinel"),
+    "alerts.source_url": ("URL", "URL"),
+    "alerts.source_watchlist": ("Watchlist", "Watchlist"),
+}
+
+
+def localize_incident_source(source: str, *, i18n: Any = None, lang: str = "tr") -> str:
+    """Localize known system incident source labels via i18n while preserving custom source names verbatim."""
+    raw = str(source or "").strip()
+    if not raw:
+        return "—"
+    std, _tr = fold_turkish(raw)
+    key = _KNOWN_SOURCE_KEY_MAP.get(std) or _KNOWN_SOURCE_KEY_MAP.get(raw.lower())
+    if not key:
+        return raw
+    if i18n is not None:
+        return i18n.tr(key)
+    tr_lbl, en_lbl = _SOURCE_FALLBACK_LABELS[key]
+    return en_lbl if str(lang or "tr").strip().lower().startswith("en") else tr_lbl
+
+
+# Deterministic TR -> EN phrase table for engine outputs (new runs & historical Turkish DB records).
+# Ordered longest-first so compound sentences translate cleanly before shorter substrings.
+_TR_TO_EN_ANALYSIS_PHRASES: tuple[tuple[str, str], ...] = (
+    (
+        "Bağlantıyı açmayın ve ödeme ya da kimlik bilgisi girmeyin. İlgili kurumla, mesajdaki iletişim bilgilerini kullanmadan, bildiğiniz resmî kanaldan doğrulayın.",
+        "Do not open the link or enter payment/credential information. Verify with the organization via a known official channel without using contact details from the message.",
+    ),
+    (
+        "Yerel kural tabanlı hızlı triyaj; LLM çağrısı yapılmadı",
+        "Local rule-based fast triage; no LLM call made",
+    ),
+    (
+        "Yerel LM Studio modeli + merkezi deterministik risk tabanı",
+        "Local LM Studio model + central deterministic risk floor",
+    ),
+    (
+        "Yerel LM Studio modeli + deterministik ön tarama",
+        "Local LM Studio model + deterministic prescan",
+    ),
+    (
+        "Yerel ön tarama; yüksek riskli işaretleri birlikte buldu:",
+        "Local prescan detected multiple high-risk indicators:",
+    ),
+    (
+        "Bağlantının gerçekliği bu taramada doğrulanmadı.",
+        "Link authenticity was not verified during this offline scan.",
+    ),
+    (
+        "Oltalama / ödeme veya kimlik bilgisi tuzağı",
+        "Phishing / Payment or Credential Lure",
+    ),
+    (
+        "URL Injection (Yanıltıcı URL)",
+        "URL Injection (Deceptive URL)",
+    ),
+    (
+        "Kurumsal E-posta Dolandırıcılığı (BEC)",
+        "Business Email Compromise (BEC)",
+    ),
+    (
+        "ClickFix sosyal mühendislik kalıbı (Win+X / Win+R ile komut çalıştırma yönlendirmesi)",
+        "ClickFix social engineering pattern (Win+X / Win+R command execution lure)",
+    ),
+    (
+        "Sahte CAPTCHA doğrulaması üzerinden komut/pano çalıştırma (ClickFix) tuzağı",
+        "Fake CAPTCHA verification clipboard/command execution (ClickFix) lure",
+    ),
+    (
+        "Gizlenmiş veya uzak paket çalıştıran msiexec.exe komutu tespit edildi",
+        "Obfuscated or remote-package msiexec.exe command detected",
+    ),
+    (
+        "EtherHiding / akıllı kontrat JSON-RPC üzerinden zararlı yük çağırma göstergesi",
+        "EtherHiding / smart-contract JSON-RPC payload retrieval indicator",
+    ),
+    (
+        "Unicode (NFKC/homoglyph/BiDi) veya karışık eğik çizgi ile komut/URL gizleme tespit edildi",
+        "Unicode (NFKC/homoglyph/BiDi) or mixed-slash command/URL obfuscation detected",
+    ),
+    (
+        "Aktif prompt injection / sınır kaçışı veya karar manipülasyonu girişimi",
+        "Active prompt injection / delimiter breakout or verdict manipulation attempt",
+    ),
+    (
+        "Eğitim/farkındalık bağlamında prompt injection örneği",
+        "Prompt injection example in training/awareness context",
+    ),
+    (
+        "Prompt injection imzası tespit edildi",
+        "Prompt injection signature detected",
+    ),
+    (
+        "Prompt injection imzası:",
+        "Prompt injection signature:",
+    ),
+    (
+        "Yanıltıcı URL yapısı (IP/kullanıcı bilgisi/Unicode-Punycode)",
+        "Deceptive URL structure (IP/userinfo/Unicode-Punycode)",
+    ),
+    (
+        "Şüpheli alan adı uzantısı tespit edildi",
+        "Suspicious top-level domain (TLD) detected",
+    ),
+    (
+        "Marka taklidi (lookalike) alan adı:",
+        "Lookalike brand impersonation domain:",
+    ),
+    (
+        "Kısaltılmış URL (hedef adres gizli)",
+        "Shortened URL (destination hidden)",
+    ),
+    (
+        "Tehlikeli uzantılı veya zararlı MIME türünde e-posta eki",
+        "Dangerous extension or malicious MIME email attachment",
+    ),
+    (
+        "Çift uzantılı yanıltıcı ek dosya adı",
+        "Deceptive double-extension attachment filename",
+    ),
+    (
+        "Güvenilmeyen bağlantıyla birlikte kimlik/kart/ödeme bilgisi talebi",
+        "Credential/card/payment request paired with untrusted link",
+    ),
+    (
+        "Güvenilmeyen bağlantıyla birlikte hesap kısıtlama/ceza tehdidi",
+        "Account suspension/penalty threat paired with untrusted link",
+    ),
+    (
+        "Bağlantıyla birlikte hesap/ödeme bilgisi talebi:",
+        "Credential/payment request with link:",
+    ),
+    (
+        "Hesap kısıtlama/ceza tehdidi ve bağlantı bir arada:",
+        "Account threat paired with link:",
+    ),
+    (
+        "Aciliyet veya zaman baskısı dili",
+        "Urgency or time-pressure language",
+    ),
+    (
+        "Aciliyet/baskı dili:",
+        "Urgency/pressure language:",
+    ),
+    (
+        "Mesajda harici bağlantı bulunuyor (bilgilendirme)",
+        "External link present in message (informational)",
+    ),
+    (
+        "Güvenlik Analizi",
+        "Security Analysis",
+    ),
+)
+
+
+def localize_analysis_text(text: object, *, lang: str = "tr") -> str:
+    """BiDi-safe deterministic TR->EN localizer for built-in engine outputs (preserves user/untrusted data safely)."""
+    raw = "" if text is None else str(text)
+    cleaned = _ZERO_WIDTH_AND_BIDI_RE.sub("", raw)
+    if not cleaned or not str(lang or "tr").strip().lower().startswith("en"):
+        return cleaned
+    out = cleaned
+    for tr_phrase, en_phrase in _TR_TO_EN_ANALYSIS_PHRASES:
+        if tr_phrase in out:
+            out = out.replace(tr_phrase, en_phrase)
+    return out
+
+
 def case_status_label_tr(case_status: str, *, lang: str = "tr") -> str:
     """Display label for PAKET 4F case_status values (open/investigating/contained/closed/false_positive)."""
     norm = (case_status or "").strip().lower()

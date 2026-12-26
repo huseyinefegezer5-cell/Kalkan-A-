@@ -10,6 +10,7 @@ from kalkan_ai.engines.attachment_analyzer import (
     DANGEROUS_ATTACHMENT_EXTENSIONS,
     parse_attachment_audits,
 )
+from kalkan_ai.engines.clickfix_normalizer import analyze_clickfix
 from kalkan_ai.engines.ioc_engine import IocEngine
 from kalkan_ai.engines.prompt_injection import analyze_prompt_injection
 from kalkan_ai.engines.risk_scoring import RiskScoringEngine
@@ -181,6 +182,7 @@ class PhishingEngine:
             parse_attachment_audits(bounded_text)
         )
         url_result = self.url_analyzer.analyze_text(body_text)
+        clickfix_result = analyze_clickfix(body_text)
         ioc_result = self.ioc_engine.extract(bounded_text, url_analysis=url_result)
 
         normalized_body = url_result.normalized_text
@@ -232,6 +234,7 @@ class PhishingEngine:
         has_active_non_injection_signals = bool(
             urls
             or dangerous_attachment
+            or clickfix_result.detected
             or auth_header_fail
             or reply_to_mismatch
             or header_smuggling
@@ -268,6 +271,8 @@ class PhishingEngine:
 
         if found_urgency:
             flags.append("Aciliyet/baskı dili: " + ", ".join(found_urgency[:5]))
+        if clickfix_result.detected:
+            flags.extend(clickfix_result.flags_tr)
         if found_injection:
             flags.append("Prompt injection imzası: " + ", ".join(found_injection[:5]))
         if has_untrusted_url and found_credential_bait:
@@ -440,6 +445,13 @@ class PhishingEngine:
             _add("domain_and_urgency_combo", "Şüpheli/taklit alan adı ile aciliyet dili bir arada", 20, "phishing")
         if has_untrusted_url and found_credential_bait and found_urgency:
             _add("url_credential_urgency_combo", "Güvenilmeyen bağlantı + kimlik talebi + aciliyet kombinasyonu", 20, "phishing")
+        if clickfix_result.detected:
+            _add(
+                "clickfix_or_obfuscated_exec",
+                "; ".join(clickfix_result.flags_tr[:2]),
+                clickfix_result.risk_points,
+                "clickfix",
+            )
 
         scored = self.risk_engine.score_factors(
             factors,
@@ -479,6 +491,8 @@ class PhishingEngine:
             "auth_header_fail": auth_header_fail,
             "obfuscated_ip_detected": url_result.obfuscated_ip_detected,
             "invalid_ip_detected": url_result.invalid_ip_detected,
+            "clickfix_detected": clickfix_result.detected,
+            "clickfix_findings": clickfix_result.to_dict(),
             "url_findings": [f.to_dict() for f in url_result.findings],
             "iocs": ioc_result.to_summary_dict(),
             "risk_score": scored["risk_score"],

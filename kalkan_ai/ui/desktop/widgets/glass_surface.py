@@ -159,7 +159,7 @@ class ClickableBentoCard(GlassCard):
 
 
 class SafeTextView(QTextBrowser):
-    """Zero-click safe rich text browser: links are structurally non-clickable and never open externally."""
+    """Zero-click safe rich text browser: blocks link navigation AND external resource loads."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -171,6 +171,17 @@ class SafeTextView(QTextBrowser):
     def setSource(self, url, *args, **kwargs) -> None:  # noqa: N802
         # Hard structural lock: never navigate or load external resources.
         return
+
+    def loadResource(self, res_type, url):  # noqa: N802
+        # Hard structural lock ("Render = Dış İstek" protection): block all external/remote URLs.
+        scheme = ""
+        try:
+            scheme = str(url.scheme() or "").strip().lower()
+        except Exception:
+            scheme = "blocked"
+        if scheme in {"http", "https", "ftp", "ftps", "file", "javascript", "vbscript", "data", "blocked"}:
+            return None
+        return super().loadResource(res_type, url)
 
 
 __all__ = ["GlassCanvasWidget", "GlassCard", "ClickableBentoCard", "SafeTextView"]

@@ -430,6 +430,57 @@
           "detail_en": "Record the SHA-256 hash in the incident log, then quarantine using your approved AV/EDR tool."
         }
       ]
+    },
+    {
+      "technique_id": "BOD-26-04",
+      "tactic_tr": "Acil KEV Müdahale & Adli Triyaj (BOD 26-04)",
+      "tactic_en": "Urgent KEV Response & Forensic Triage (BOD 26-04)",
+      "name_tr": "BOD 26-04 · 5 Adımlı Yıkıcı Olmayan Adli Triyaj Playbook'u",
+      "name_en": "BOD 26-04 · 5-Step Non-Destructive Forensic Triage Playbook",
+      "summary_tr": "3 günlük acil KEV penceresi veya kritik CWE/sızma ipucu taşıyan kayıtlar için analist onaylı, yıkıcı olmayan 5 adımlı triyaj kontrol listesi.",
+      "summary_en": "Analyst-approved, non-destructive 5-step forensic triage checklist for 3-day urgent KEV windows, critical CWEs, or suspected compromise.",
+      "playbook_steps": [
+        {
+          "id": "bod2604_step1_scope",
+          "phase": "Scope",
+          "title_tr": "1. Kapsam Belirleme (<2s)",
+          "title_en": "1. Scope Identification (<2s)",
+          "detail_tr": "Etkilenen varlık, port ve dışa açık yüzey teyidini salt okunur envanter ve ağ görünümünden doğrulayın.",
+          "detail_en": "Confirm affected assets, exposed ports, and external attack surface using read-only inventory and network views."
+        },
+        {
+          "id": "bod2604_step2_volatile_evidence",
+          "phase": "Evidence",
+          "title_tr": "2. Uçucu Kanıt Toplama (Yama Öncesi)",
+          "title_en": "2. Volatile Evidence Collection (Pre-Patch)",
+          "detail_tr": "Yama veya yeniden başlatma öncesinde süreç listesi, aktif ağ bağlantıları ve olay günlüğü anlık görüntüsünü alın.",
+          "detail_en": "Capture running processes, active network connections, and event log snapshots prior to patching or rebooting."
+        },
+        {
+          "id": "bod2604_step3_patch_stabilize",
+          "phase": "Remediation",
+          "title_tr": "3. Yama & Stabilizasyon",
+          "title_en": "3. Patch & Stabilization",
+          "detail_tr": "Resmi üretici yamasını uygulayın veya yama hazır değilse doğrulanmış geçici telafi kontrolünü devreye alın.",
+          "detail_en": "Apply the official vendor patch or deploy a verified compensating control if remediation is pending."
+        },
+        {
+          "id": "bod2604_step4_isolation_egress",
+          "phase": "Containment",
+          "title_tr": "4. İzolasyon / Egress Kısıtı",
+          "title_en": "4. Isolation / Egress Restriction",
+          "detail_tr": "Sızma şüphesi varsa analist onayıyla ağ segmentasyonu, çıkış (egress) kısıtı veya ilgili hesap kilidini uygulayın.",
+          "detail_en": "If compromise is suspected, apply analyst-approved network segmentation, egress restriction, or account lockout."
+        },
+        {
+          "id": "bod2604_step5_persistence_check",
+          "phase": "Verification",
+          "title_tr": "5. Sızma İzi & Kalıcılık Kontrolü",
+          "title_en": "5. Compromise & Persistence Verification",
+          "detail_tr": "Yeni zamanlanmış görev, beklenmedik Windows servisi, .vscode/tasks.json ve başlangıç kayıtlarını doğrulayın.",
+          "detail_en": "Audit new scheduled tasks, unexpected services, .vscode/tasks.json files, and startup persistence entries."
+        }
+      ]
     }
   ]
 }

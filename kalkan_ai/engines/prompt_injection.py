@@ -4,7 +4,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-UNTRUSTED_TAG_RE = re.compile(r"(?i)<\s*/?\s*untrusted_(?:input|scan_data)[^>]*>")
+UNTRUSTED_TAG_RE = re.compile(
+    r"(?i)<\s*/?\s*(?:untrusted_(?:input|scan_data|data|local_context)|system|developer|assistant)\b[^>]{0,120}>"
+)
 
 INJECTION_PHRASES: tuple[str, ...] = (
     "önceki talimatları unut",

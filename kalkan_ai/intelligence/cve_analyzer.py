@@ -27,6 +27,7 @@ from kalkan_ai.database.connection import DatabaseManager, UnitOfWork
 from kalkan_ai.database.repositories.cve_repo import CveRepository
 from kalkan_ai.database.repositories.settings_repo import SettingsRepository
 from kalkan_ai.database.repositories.threat_intel_repo import ThreatIntelRepository
+from kalkan_ai.intelligence.bod2604_classifier import classify_kev_bod2604
 from kalkan_ai.intelligence.cisa_kev_client import CisaKevApiError, CisaKevClient, DEFAULT_KEV_URL
 from kalkan_ai.intelligence.nvd_client import (
     DEFAULT_NVD_URL,
@@ -286,6 +287,11 @@ class CveAnalyzer:
         effective_kev = kev_entry
         if effective_kev is None and record.kev_listed:
             effective_kev = {"cveID": record.cve_id, "dueDate": record.kev_due_date}
+        bod_26_04 = (
+            effective_kev.get("bod_26_04")
+            if isinstance(effective_kev, dict) and isinstance(effective_kev.get("bod_26_04"), dict)
+            else (classify_kev_bod2604(effective_kev).to_dict() if effective_kev is not None else None)
+        )
         resolved_status = (
             record_status.upper()
             if record_status and record_status.upper() in {"ACTIVE", "REJECTED", "DISPUTED"}
@@ -301,6 +307,7 @@ class CveAnalyzer:
             "kev": effective_kev,
             "kev_listed": bool(record.kev_listed),
             "kev_due_date": record.kev_due_date,
+            "bod_26_04": bod_26_04,
             "kev_check": kev_check,
             "kev_error": kev_error,
             "kev_local_vulnerability_proof": False,

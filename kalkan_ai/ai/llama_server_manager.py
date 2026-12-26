@@ -23,19 +23,20 @@ import os
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 from urllib.parse import urlsplit
 
 import requests
 
 from kalkan_ai.core.logging import get_logger
-from kalkan_ai.core.sanitization import redact_credentials
+from kalkan_ai.core.sanitization import redact_credentials, strip_bidi_controls
 from kalkan_ai.services.hardware_profile import TIER_LIGHT, TIER_MEDIUM, TIER_STRONG
 
 _logger = get_logger("kalkan_ai.ai.llama_server_manager")
@@ -43,6 +44,33 @@ _logger = get_logger("kalkan_ai.ai.llama_server_manager")
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,160}$")
+
+# PAKET 7D: Multimodal / projector fail-closed lock (CVE-2026-126976 & CVE-2026-131832)
+GGUF_MAGIC_BYTES = b"GGUF"
+MIN_GGUF_SIZE_BYTES = 4
+MIN_SAFE_LLAMA_BUILD = 5000
+MAX_VERSION_OUTPUT_BYTES = 4096
+
+_BLOCKED_MULTIMODAL_FLAGS: frozenset[str] = frozenset({
+    "--mmproj",
+    "-mmproj",
+    "--audio-projector",
+    "--image-projector",
+    "--vision-projector",
+    "--clip-model",
+})
+_BLOCKED_OVERRIDE_FLAGS: frozenset[str] = frozenset({
+    "--host",
+    "--port",
+    "--api-key",
+    "--model",
+    "-m",
+})
+_BLOCKED_PROJECTOR_NAME_RE = re.compile(
+    r"(?i)(?:mmproj|audio[-_]?projector|image[-_]?projector|vision[-_]?projector|\bprojector\b|gemma4a)"
+)
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_LLAMA_BUILD_RE = re.compile(r"(?i)(?:version\s*:\s*|build\s*[:#]?\s*|\bb)(\d{3,7})\b")
 
 ALLOWED_DOWNLOAD_HOSTS: frozenset[str] = frozenset({
     "huggingface.co",
@@ -178,6 +206,8 @@ def validate_manifest_entry(
         raise ValueError(f"Güvensiz model dosya adı: {fname!r}")
     if not fname.lower().endswith((".gguf", ".zip", ".exe")):
         raise ValueError(f"Desteklenmeyen dosya uzantısı: {fname!r}")
+    if _BLOCKED_PROJECTOR_NAME_RE.search(fname):
+        raise ValueError(f"Multimodal/projektör model dosyası güvenlik gereği reddedildi: {fname!r}")
     return entry
 
 
@@ -298,6 +328,249 @@ def generate_session_api_key() -> str:
     return f"kalkan-local-{secrets.token_urlsafe(24)}"
 
 
+def validate_no_multimodal_args(args: Sequence[str] | None) -> None:
+    """Fail-closed check blocking multimodal/projector flags and security-critical flag overrides."""
+    if not args:
+        return
+    for raw_arg in args:
+        tok = strip_bidi_controls(str(raw_arg or "")).strip()
+        if not tok:
+            continue
+        if any(ch in tok for ch in ("\x00", "\r", "\n", "\t")):
+            raise ValueError(f"llama-server argümanında geçersiz kontrol karakteri: {tok[:40]!r}")
+        head = tok.split("=", 1)[0].split()[0].strip().lower()
+        if head in _BLOCKED_MULTIMODAL_FLAGS or _BLOCKED_PROJECTOR_NAME_RE.search(tok):
+            raise ValueError(
+                f"Multimodal/projektör bayrağı veya modeli güvenlik politikası gereği engellendi: {tok[:60]!r}"
+            )
+        if head in _BLOCKED_OVERRIDE_FLAGS:
+            raise ValueError(
+                f"Güvenlik kritik llama-server bayrağı extra_args ile ezilemez: {head!r}"
+            )
+
+
+def validate_gguf_model_file(
+    model_path: str | Path,
+    *,
+    allowed_root: str | Path | None = None,
+    min_size_bytes: int = MIN_GGUF_SIZE_BYTES,
+    expected_sha256: str | None = None,
+) -> Path:
+    """Strictly read-only pre-launch validation for `.gguf` model files (magic bytes, symlink, traversal, mmproj lock)."""
+    raw_str = str(model_path or "")
+    if not raw_str.strip() or any(ch in raw_str for ch in ("\x00", "\r", "\n", "\t")):
+        raise ValueError("Model yolunda boş değer veya geçersiz kontrol karakteri tespit edildi.")
+    if raw_str.lstrip().startswith("-"):
+        raise ValueError("Model yolu '-' ile başlayamaz (argüman enjeksiyonu koruması).")
+
+    path = Path(raw_str)
+    if _BLOCKED_PROJECTOR_NAME_RE.search(path.name) or _BLOCKED_PROJECTOR_NAME_RE.search(raw_str):
+        raise ValueError(
+            f"Multimodal/projektör GGUF dosyası varsayılan olarak engellendi (CVE-2026-126976/131832): {path.name!r}"
+        )
+    if path.suffix.lower() != ".gguf":
+        raise ValueError(f"Yalnızca .gguf uzantılı metin modelleri yüklenebilir (reddedilen: {path.name!r}).")
+
+    # Reject symlinks BEFORE opening
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Yerel GGUF model dosyası bulunamadı: {path}") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"Sembolik bağlantı (symlink) model dosyası güvenlik gereği reddedildi: {path.name!r}")
+
+    if allowed_root is not None:
+        root_p = Path(allowed_root)
+        # Check intermediate components for symlinks
+        cur = path
+        root_res = root_p.resolve()
+        visited: set[str] = set()
+        while str(cur) not in visited:
+            visited.add(str(cur))
+            try:
+                if stat.S_ISLNK(os.lstat(cur).st_mode):
+                    raise ValueError(f"Model yolunda sembolik bağlantı (symlink) engellendi: {cur}")
+            except OSError:
+                pass
+            try:
+                if cur.resolve() == root_res:
+                    break
+            except OSError:
+                pass
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+
+        target_res = path.resolve(strict=True)
+        try:
+            common = os.path.commonpath([str(root_res), str(target_res)])
+        except ValueError as exc:
+            raise ValueError("Model dosyası izin verilen model dizini dışına çıkıyor (path traversal engellendi).") from exc
+        if os.path.normcase(common) != os.path.normcase(str(root_res)):
+            raise ValueError("Model dosyası izin verilen model dizini dışına çıkıyor (path traversal engellendi).")
+
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Model yolu normal bir dosya değil: {path.name!r}")
+
+    min_sz = max(MIN_GGUF_SIZE_BYTES, int(min_size_bytes))
+    if st.st_size < min_sz or st.st_size > DEFAULT_MAX_DOWNLOAD_BYTES:
+        raise ValueError(
+            f"GGUF model dosya boyutu geçersiz ({st.st_size} bayt; beklenen {min_sz}..{DEFAULT_MAX_DOWNLOAD_BYTES})."
+        )
+
+    with open(path, "rb") as fh:
+        magic = fh.read(4)
+    if magic != GGUF_MAGIC_BYTES:
+        raise ValueError(
+            f"Geçersiz GGUF sihirli bayt başlığı (beklenen b'GGUF', bulunan {magic!r})."
+        )
+
+    if expected_sha256:
+        ok, actual = verify_file_sha256(path, expected_sha256)
+        if not ok:
+            raise IntegrityVerificationError(
+                f"Model SHA-256 doğrulaması başarısız (beklenen={expected_sha256.lower()}, gerçek={actual})."
+            )
+    return path
+
+
+@dataclass(frozen=True)
+class LlamaBinaryVersionResult:
+    """Structured read-only version floor check result for `llama-server` binary."""
+
+    status: str  # "ok" | "outdated_binary" | "unknown_version" | "missing_binary" | "timeout"
+    build_number: int | None
+    min_safe_build: int
+    version_text: str
+    warning_key: str = ""
+    warning_tr: str = ""
+    warning_en: str = ""
+
+    @property
+    def is_safe(self) -> bool:
+        return self.status == "ok"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "is_safe": self.is_safe,
+            "build_number": self.build_number,
+            "min_safe_build": self.min_safe_build,
+            "version_text": self.version_text,
+            "warning_key": self.warning_key,
+            "warning_tr": self.warning_tr,
+            "warning_en": self.warning_en,
+        }
+
+
+def _sanitize_version_output(raw_bytes: bytes | str) -> str:
+    if isinstance(raw_bytes, bytes):
+        bounded = raw_bytes[:MAX_VERSION_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    else:
+        bounded = str(raw_bytes or "")[:MAX_VERSION_OUTPUT_BYTES]
+    no_ansi = _ANSI_ESCAPE_RE.sub("", bounded)
+    no_bidi = strip_bidi_controls(no_ansi)
+    collapsed = " ".join(no_bidi.replace("\r", " ").replace("\n", " ").split())
+    return collapsed[:120]
+
+
+def check_llama_server_version(
+    binary_path: str | Path,
+    *,
+    min_build: int = MIN_SAFE_LLAMA_BUILD,
+    timeout: float = 3.0,
+    runner: Callable[..., Any] | None = None,
+) -> LlamaBinaryVersionResult:
+    """Safely probe `llama-server --version` (`shell=False`, bounded output) and check CVE-2026-126976/131832 floor."""
+    bin_p = Path(binary_path)
+    min_b = max(1, int(min_build))
+    if not bin_p.is_file():
+        return LlamaBinaryVersionResult(
+            status="missing_binary",
+            build_number=None,
+            min_safe_build=min_b,
+            version_text="",
+            warning_key="llama.warn_missing_binary",
+            warning_tr="llama-server ikilisi bulunamadı; sürüm doğrulaması yapılamadı.",
+            warning_en="llama-server binary not found; version verification skipped.",
+        )
+
+    exec_fn = runner or subprocess.run
+    try:
+        proc = exec_fn(
+            [str(bin_p), "--version"],
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=max(0.2, min(10.0, float(timeout))),
+        )
+    except subprocess.TimeoutExpired:
+        return LlamaBinaryVersionResult(
+            status="timeout",
+            build_number=None,
+            min_safe_build=min_b,
+            version_text="",
+            warning_key="llama.warn_unknown_version",
+            warning_tr="llama-server sürüm denetimi zaman aşımına uğradı; güvenli sürüm doğrulanamadı.",
+            warning_en="llama-server version check timed out; safe build could not be verified.",
+        )
+    except OSError:
+        return LlamaBinaryVersionResult(
+            status="unknown_version",
+            build_number=None,
+            min_safe_build=min_b,
+            version_text="",
+            warning_key="llama.warn_unknown_version",
+            warning_tr="llama-server sürümü okunamadı; CVE-2026-126976/131832 için güncel sürüm önerilir.",
+            warning_en="Could not read llama-server version; update recommended for CVE-2026-126976/131832.",
+        )
+
+    raw_out = (getattr(proc, "stdout", b"") or b"")
+    raw_err = (getattr(proc, "stderr", b"") or b"")
+    if isinstance(raw_out, str):
+        combined: bytes | str = (raw_out[:MAX_VERSION_OUTPUT_BYTES] + " " + str(raw_err)[:MAX_VERSION_OUTPUT_BYTES])
+    else:
+        combined = raw_out[:MAX_VERSION_OUTPUT_BYTES] + b" " + (raw_err[:MAX_VERSION_OUTPUT_BYTES] if isinstance(raw_err, bytes) else b"")
+
+    clean_text = _sanitize_version_output(combined)
+    m = _LLAMA_BUILD_RE.search(clean_text)
+    if not m:
+        return LlamaBinaryVersionResult(
+            status="unknown_version",
+            build_number=None,
+            min_safe_build=min_b,
+            version_text=clean_text,
+            warning_key="llama.warn_unknown_version",
+            warning_tr="llama-server yapı numarası belirlenemedi; güvenli sürüm doğrulanamadı.",
+            warning_en="Unable to parse llama-server build number; safe version could not be verified.",
+        )
+
+    build_num = int(m.group(1))
+    if build_num < min_b:
+        return LlamaBinaryVersionResult(
+            status="outdated_binary",
+            build_number=build_num,
+            min_safe_build=min_b,
+            version_text=clean_text,
+            warning_key="llama.warn_outdated_binary",
+            warning_tr=(
+                f"llama-server sürümü eski (b{build_num} < b{min_b}); "
+                "CVE-2026-126976 ve CVE-2026-131832 için güncelleme önerilir."
+            ),
+            warning_en=(
+                f"llama-server binary is outdated (b{build_num} < b{min_b}); "
+                "update recommended for CVE-2026-126976 and CVE-2026-131832."
+            ),
+        )
+
+    return LlamaBinaryVersionResult(
+        status="ok",
+        build_number=build_num,
+        min_safe_build=min_b,
+        version_text=clean_text,
+    )
+
+
 def build_server_command(
     binary_path: str | Path,
     model_path: str | Path,
@@ -308,8 +581,9 @@ def build_server_command(
     ctx_size: int = 4096,
     gpu_layers: int = 0,
     threads: int | None = None,
+    extra_args: Sequence[str] | None = None,
 ) -> list[str]:
-    """Build a fixed, shell-free `llama-server` argv list enforcing loopback-only binding."""
+    """Build a fixed, shell-free `llama-server` argv list enforcing loopback-only binding & no-mmproj lock."""
     clean_host = str(host or "").strip()
     if clean_host != "127.0.0.1":
         raise ValueError(
@@ -325,10 +599,15 @@ def build_server_command(
     bin_str = str(Path(binary_path))
     mod_str = str(Path(model_path))
     for label, raw_p in (("İkili", bin_str), ("Model", mod_str)):
-        if any(ch in raw_p for ch in ("\x00", "\r", "\n")):
+        if any(ch in raw_p for ch in ("\x00", "\r", "\n", "\t")):
             raise ValueError(f"{label} yolunda geçersiz kontrol karakteri tespit edildi.")
         if raw_p.lstrip().startswith("-"):
             raise ValueError(f"{label} yolu '-' ile başlayamaz (argüman enjeksiyonu koruması).")
+    if _BLOCKED_PROJECTOR_NAME_RE.search(mod_str):
+        raise ValueError(
+            f"Multimodal/projektör GGUF modeli güvenlik gereği engellendi: {Path(mod_str).name!r}"
+        )
+    validate_no_multimodal_args(extra_args)
 
     argv = [
         bin_str,
@@ -347,6 +626,8 @@ def build_server_command(
     ]
     if threads is not None:
         argv.extend(["--threads", str(max(1, min(128, int(threads))))])
+    if extra_args:
+        argv.extend(str(a).strip() for a in extra_args if str(a).strip())
     return argv
 
 
@@ -612,11 +893,12 @@ class LlamaServerManager:
     ) -> LlamaServerStatus:
         """Start managed `llama-server` strictly on `127.0.0.1` with `shell=False` and random session key."""
         bin_path = Path(binary_path) if binary_path is not None else self.binary_path
-        mod_path = Path(model_path)
         if not bin_path.is_file():
             raise FileNotFoundError(f"llama-server ikilisi bulunamadı: {bin_path}")
-        if not mod_path.is_file():
-            raise FileNotFoundError(f"Yerel GGUF model dosyası bulunamadı: {mod_path}")
+        mod_path = validate_gguf_model_file(
+            model_path,
+            allowed_root=self.models_dir if self.models_dir.exists() else None,
+        )
 
         with self._lock:
             if self.is_running():
@@ -708,6 +990,18 @@ class LlamaServerManager:
         job.close()
         return stopped
 
+    def check_version(
+        self,
+        *,
+        binary_path: str | Path | None = None,
+        min_build: int = MIN_SAFE_LLAMA_BUILD,
+        timeout: float = 3.0,
+        runner: Callable[..., Any] | None = None,
+    ) -> LlamaBinaryVersionResult:
+        """Check managed `llama-server` binary version against the safe build floor."""
+        target_bin = Path(binary_path) if binary_path is not None else self.binary_path
+        return check_llama_server_version(target_bin, min_build=min_build, timeout=timeout, runner=runner)
+
     def _atexit_cleanup(self) -> None:
         try:
             self.stop(timeout=2.0)
@@ -721,15 +1015,22 @@ __all__ = [
     "DEFAULT_MODEL_CATALOG",
     "DownloadCancelledError",
     "DownloadSecurityError",
+    "GGUF_MAGIC_BYTES",
     "IntegrityVerificationError",
+    "LlamaBinaryVersionResult",
     "LlamaServerManager",
     "LlamaServerStatus",
+    "MIN_GGUF_SIZE_BYTES",
+    "MIN_SAFE_LLAMA_BUILD",
     "ModelManifestEntry",
     "build_server_command",
+    "check_llama_server_version",
     "download_verified_file",
     "find_free_loopback_port",
     "generate_session_api_key",
     "validate_download_url",
+    "validate_gguf_model_file",
     "validate_manifest_entry",
+    "validate_no_multimodal_args",
     "verify_file_sha256",
 ]

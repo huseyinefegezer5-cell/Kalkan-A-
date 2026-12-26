@@ -12,6 +12,8 @@ import base64
 import re
 from dataclasses import dataclass
 
+from kalkan_ai.engines.clickfix_normalizer import normalize_clickfix_text
+
 MAX_INPUT_BYTES = 65_536
 MAX_DECODE_DEPTH = 2
 MAX_DECODED_CHARS = 8_192
@@ -206,6 +208,17 @@ def deobfuscate_powershell(command_text: str, *, max_depth: int = MAX_DECODE_DEP
     techniques: list[str] = []
     decoded_fragments: list[str] = []
     working = bounded
+
+    # 0. Unicode NFKC / homoglyph / mixed-slash / whitespace normalization pre-pass
+    norm_res = normalize_clickfix_text(working)
+    if norm_res.nfkc_changed or norm_res.homoglyph_folded or norm_res.mixed_slash_fixed or norm_res.bidi_or_zw_removed:
+        working = norm_res.normalized_text
+        if "unicode_homoglyph_norm" not in techniques:
+            techniques.append("unicode_homoglyph_norm")
+    elif norm_res.caret_or_quote_deobfuscated or norm_res.msi_whitespace_padded:
+        working = norm_res.normalized_text
+        if "cmd_token_deobfuscation" not in techniques:
+            techniques.append("cmd_token_deobfuscation")
 
     for _layer in range(depth_limit):
         layer_changed = False

@@ -6,6 +6,10 @@ import re
 from urllib.parse import urlsplit
 
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_BIDI_AND_ZERO_WIDTH_RE = re.compile(
+    r"[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]"
+)
+_CTRL_NON_WS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]")
 
 _ALLOWLIST_ENTRY_RE = re.compile(
     r"^(?:[a-z0-9_.+-]+@)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -75,9 +79,18 @@ _OTP_BEFORE_RE = re.compile(
 )
 
 
-def sanitize_csv_cell(value: object) -> str:
-    """Neutralize CSV Formula Injection (DDE/Excel) on exported table cells."""
+def strip_bidi_controls(value: object) -> str:
+    """Remove Unicode BiDi override/isolate, zero-width, and non-printable control characters."""
     text = "" if value is None else str(value)
+    if not text:
+        return ""
+    cleaned = _BIDI_AND_ZERO_WIDTH_RE.sub("", text)
+    return _CTRL_NON_WS_RE.sub("", cleaned)
+
+
+def sanitize_csv_cell(value: object) -> str:
+    """Neutralize BiDi spoofing and CSV Formula Injection (DDE/Excel) on exported table cells."""
+    text = strip_bidi_controls(value)
     if not text:
         return ""
     if text.startswith(CSV_FORMULA_PREFIXES) or text.lstrip(" \t\r\n").startswith(CSV_FORMULA_PREFIXES):

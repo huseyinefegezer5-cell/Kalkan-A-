@@ -141,29 +141,51 @@ class KalkanSecurityEngine:
             dangerous_threshold=dangerous_threshold,
         )
 
-    def analyze_message(self, text: str) -> dict[str, Any]:
+    def analyze_message(self, text: str, *, lang: str = "tr") -> dict[str, Any]:
         """Run deterministic screening first, then optional local LLM context under central risk-floor lock."""
         if not text.strip():
             raise ValueError("Analiz için bir mesaj girin.")
         scan = self.prescan(text)
+        is_en = str(lang or "tr").strip().lower().startswith("en")
         if scan["risk_score"] >= self.DANGEROUS_THRESHOLD:
             tactics = scan["flags"][:6]
-            result = PhishingResult(
-                durum=scan["risk_label"],
-                risk_skoru=scan["risk_score"],
-                saldiri_kategorisi="Oltalama / ödeme veya kimlik bilgisi tuzağı",
-                tespit_edilen_taktikler=tactics,
-                teknik_analiz=(
-                    "Yerel ön tarama; yüksek riskli işaretleri birlikte buldu: "
-                    + "; ".join(tactics)
-                    + ". Bağlantının gerçekliği bu taramada doğrulanmadı."
-                ),
-                onerilen_aksiyon=(
-                    "Bağlantıyı açmayın ve ödeme ya da kimlik bilgisi girmeyin. İlgili kurumla, "
-                    "mesajdaki iletişim bilgilerini kullanmadan, bildiğiniz resmî kanaldan doğrulayın."
-                ),
-            ).model_dump()
-            result["analiz_yontemi"] = "Yerel kural tabanlı hızlı triyaj; LLM çağrısı yapılmadı"
+            if is_en:
+                from kalkan_ai.ui.desktop.helpers import localize_analysis_text
+
+                tactics_loc = [localize_analysis_text(t, lang="en") for t in tactics]
+                result = PhishingResult(
+                    durum=scan["risk_label"],
+                    risk_skoru=scan["risk_score"],
+                    saldiri_kategorisi="Phishing / Payment or Credential Lure",
+                    tespit_edilen_taktikler=tactics_loc,
+                    teknik_analiz=(
+                        "Local prescan detected multiple high-risk indicators: "
+                        + "; ".join(tactics_loc)
+                        + ". Link authenticity was not verified during this offline scan."
+                    ),
+                    onerilen_aksiyon=(
+                        "Do not open the link or enter payment/credential information. Verify with the "
+                        "organization via a known official channel without using contact details from the message."
+                    ),
+                ).model_dump()
+                result["analiz_yontemi"] = "Local rule-based fast triage; no LLM call made"
+            else:
+                result = PhishingResult(
+                    durum=scan["risk_label"],
+                    risk_skoru=scan["risk_score"],
+                    saldiri_kategorisi="Oltalama / ödeme veya kimlik bilgisi tuzağı",
+                    tespit_edilen_taktikler=tactics,
+                    teknik_analiz=(
+                        "Yerel ön tarama; yüksek riskli işaretleri birlikte buldu: "
+                        + "; ".join(tactics)
+                        + ". Bağlantının gerçekliği bu taramada doğrulanmadı."
+                    ),
+                    onerilen_aksiyon=(
+                        "Bağlantıyı açmayın ve ödeme ya da kimlik bilgisi girmeyin. İlgili kurumla, "
+                        "mesajdaki iletişim bilgilerini kullanmadan, bildiğiniz resmî kanaldan doğrulayın."
+                    ),
+                ).model_dump()
+                result["analiz_yontemi"] = "Yerel kural tabanlı hızlı triyaj; LLM çağrısı yapılmadı"
             result["risk_level"] = scan["risk_level"]
             result["deterministic_floor"] = scan["risk_score"]
             result["deterministic_risk_level"] = scan["risk_level"]
@@ -172,10 +194,14 @@ class KalkanSecurityEngine:
             result["on_tarama"] = scan
             return result
 
-        prompt = build_phishing_prompt(text, scan)
+        prompt = build_phishing_prompt(text, scan, lang=lang)
         llm_result = self._chat_json(prompt, PhishingResult)
         combined = self.risk_engine.combine_with_llm(scan, llm_result)
-        combined["analiz_yontemi"] = "Yerel LM Studio modeli + merkezi deterministik risk tabanı"
+        combined["analiz_yontemi"] = (
+            "Local LM Studio model + central deterministic risk floor"
+            if is_en
+            else "Yerel LM Studio modeli + merkezi deterministik risk tabanı"
+        )
         return combined
 
     def _chat_json(self, prompt: str, schema: type[BaseModel]) -> dict[str, Any]:

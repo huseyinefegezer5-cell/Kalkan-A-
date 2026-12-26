@@ -13,6 +13,10 @@ import re
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+from kalkan_ai.core.logging import get_logger
+
+_logger = get_logger("kalkan_ai.services.timeline_correlator")
+
 MAX_TIMELINE_ENTRIES = 200
 MAX_SCAN_RECORDS = 400
 
@@ -183,8 +187,8 @@ class TimelineCorrelator:
                 ind_id = link.get("indicator_id")
                 if isinstance(ind_id, int) and ind_id > 0:
                     indicator_ids.append(ind_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Korelasyon IOC bağlantıları okunamadı (%s): %s", inc_id, type(exc).__name__)
 
         # Collect linked CVEs from anchor incident
         try:
@@ -192,8 +196,8 @@ class TimelineCorrelator:
                 cve_id = _norm_indicator(cl.get("cve_id") or "")
                 if cve_id and cve_id not in seed_indicators:
                     seed_indicators.append(cve_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Korelasyon CVE bağlantıları okunamadı (%s): %s", inc_id, type(exc).__name__)
 
         # Extract any inline CVEs/IPs/hashes from anchor summary
         anchor_text = f"{getattr(anchor, 'summary', '')} {getattr(anchor, 'source', '')}"
@@ -272,13 +276,13 @@ class TimelineCorrelator:
                 try:
                     for lk in self.incident_repo.list_indicator_links_detailed(rid, limit=50):
                         hay_parts.append(str(lk.get("value_norm") or lk.get("indicator_value") or ""))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.warning("İlişkili olay IOC okuma hatası (%s): %s", rid, type(exc).__name__)
                 try:
                     for cl in self.incident_repo.list_cve_links_detailed(rid, limit=50):
                         hay_parts.append(str(cl.get("cve_id") or ""))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.warning("İlişkili olay CVE okuma hatası (%s): %s", rid, type(exc).__name__)
                 hits = _find_matching_indicators(" ".join(hay_parts), norm_indicators)
                 if hits:
                     collected.append(

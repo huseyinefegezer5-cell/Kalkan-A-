@@ -17,6 +17,11 @@ from typing import Any
 from kalkan_ai.core.resources import resource_path
 
 _CATALOG_CACHE: dict[tuple[str, int, int], tuple[dict[str, "MitreTechnique"], str]] = {}
+BOD2604_PLAYBOOK_ID = "BOD-26-04"
+_BOD2604_HINT_RE = re.compile(
+    r"(?i)(?:\bbod[\s-]*26[\s-]*04\b|3\s*g[uü]nl[uü]k\s+(?:acil\s+)?pencere|3-day\s+(?:urgent\s+)?window"
+    r"|\bforensic\s+triage\b|\badli\s+triyaj\b|\bcisa\s+kev\b[^\r\n]{0,80}(?:urgent|acil|triage|triyaj|compromise|s[iı]zma))"
+)
 
 _MITRE_ID_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _URL_HINT_RE = re.compile(r"(?i)(?:hxxps?://|https?://|\bxn--|\bhomograph\b|\bpunycode\b|\blookalike\b|\btyposquat|marka taklidi|oltalama bağlant|doğrulama bağlant|yönlendiren bağlant|şüpheli (?:alan adı|bağlantı|harici)|kimlik avı|phishing link)")
@@ -173,6 +178,10 @@ class MitrePlaybookMapper:
             return self._catalog.get(parent)
         return None
 
+    def get_bod2604_playbook(self) -> MitreTechnique | None:
+        """Return the 5-step non-destructive BOD 26-04 forensic triage playbook."""
+        return self.get_technique(BOD2604_PLAYBOOK_ID)
+
     def _resolve_catalog_id(self, raw_id: str) -> str | None:
         tech = self.get_technique(raw_id)
         return tech.technique_id if tech is not None else None
@@ -193,6 +202,7 @@ class MitrePlaybookMapper:
             or record.get("rule_matches")
             or record.get("event_id")
             or record.get("event_ids")
+            or record.get("bod_26_04")
             or ioc_links
         )
         if explicit_signals:
@@ -325,6 +335,20 @@ class MitrePlaybookMapper:
         if has_ioc_threat_signal:
             add_match("T1071", "ioc_threat_match")
 
+        # 5. BOD 26-04 Urgent KEV / Forensic Triage Playbook mapping
+        bod_info = record.get("bod_26_04") if isinstance(record.get("bod_26_04"), dict) else (
+            res.get("bod_26_04") if isinstance(res.get("bod_26_04"), dict) else None
+        )
+        if isinstance(bod_info, dict):
+            if bod_info.get("is_urgent_3day"):
+                add_match(BOD2604_PLAYBOOK_ID, "bod2604_3day_window")
+            elif bod_info.get("forensic_triage_required"):
+                add_match(BOD2604_PLAYBOOK_ID, "bod2604_forensic_hint")
+            elif bod_info.get("critical_cwes"):
+                add_match(BOD2604_PLAYBOOK_ID, "bod2604_critical_cwe")
+        if _BOD2604_HINT_RE.search(corpus):
+            add_match(BOD2604_PLAYBOOK_ID, "bod2604_text_signal")
+
         # Preserve catalog ordering for clean deterministic presentation
         ordered: list[MitreMatch] = []
         for tid, tech in self._catalog.items():
@@ -334,6 +358,7 @@ class MitrePlaybookMapper:
 
 
 __all__ = [
+    "BOD2604_PLAYBOOK_ID",
     "MitreMatch",
     "MitrePlaybookMapper",
     "MitreTechnique",

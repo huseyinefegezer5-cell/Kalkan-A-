@@ -53,7 +53,7 @@ class TestPkg5eRedTeamHardening(unittest.TestCase):
             bin_p = Path(tmp) / "llama-server.exe"
             mod_p = Path(tmp) / "model.gguf"
             bin_p.write_bytes(b"bin")
-            mod_p.write_bytes(b"gguf")
+            mod_p.write_bytes(b"GGUF")
 
             captured_kwargs: dict = {}
 

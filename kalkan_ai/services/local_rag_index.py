@@ -25,6 +25,12 @@ from kalkan_ai.database.repositories.incident_repo import IncidentRepository
 from kalkan_ai.database.repositories.rag_repo import RagRepository
 from kalkan_ai.engines.mitre_mapper import MitrePlaybookMapper
 from kalkan_ai.engines.prompt_injection import escape_untrusted_tags
+from kalkan_ai.engines.prompt_rag_shield import (
+    MAX_RAG_CHUNK_CHARS,
+    escape_envelope_tags,
+    mask_for_local_llm,
+    sanitize_llm_output_for_render,
+)
 from kalkan_ai.engines.url_analyzer import fold_turkish
 
 VALID_RAG_SOURCE_TYPES: tuple[str, ...] = (
@@ -53,12 +59,14 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _clean_text(raw: str, *, max_len: int = 4_000) -> str:
+def _clean_text(raw: str, *, max_len: int = MAX_RAG_CHUNK_CHARS) -> str:
     text = str(raw or "")
     text = _INVISIBLE_BIDI_RE.sub("", text)
     text = _CTRL_RE.sub(" ", text)
     text = " ".join(text.split())
     text = redact_sensitive_text(text)
+    text = mask_for_local_llm(text, max_chars=max(256, max_len * 2)).masked_text
+    text = sanitize_llm_output_for_render(text).safe_text
     if len(text) > max_len:
         text = text[:max_len].rstrip()
     return text
@@ -198,11 +206,11 @@ def build_untrusted_rag_context(
     for idx, hit in enumerate(hits, start=1):
         safe_title = _UNTRUSTED_LOCAL_CLOSE_RE.sub(
             "[UNTRUSTED_LOCAL_CONTEXT_TAG]",
-            escape_untrusted_tags(_clean_text(hit.title, max_len=140)),
+            escape_envelope_tags(escape_untrusted_tags(_clean_text(hit.title, max_len=140))),
         )
         safe_snippet = _UNTRUSTED_LOCAL_CLOSE_RE.sub(
             "[UNTRUSTED_LOCAL_CONTEXT_TAG]",
-            escape_untrusted_tags(_clean_text(hit.snippet, max_len=520)),
+            escape_envelope_tags(escape_untrusted_tags(_clean_text(hit.snippet, max_len=520))),
         )
         line = f"[{idx}] {hit.badge} ({hit.source_type}) {safe_title}: {safe_snippet}"
         sep = "\n" if chunks else ""

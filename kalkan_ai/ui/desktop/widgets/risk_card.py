@@ -13,6 +13,7 @@ from kalkan_ai.ui.desktop.helpers import (
     format_cpe_label,
     format_date_tr,
     format_timestamp_tr,
+    localize_analysis_text,
     risk_level_label_tr,
 )
 from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeTokens, risk_style_for
@@ -93,21 +94,22 @@ class RiskResultCard(GlassCard):
         self.score_bar.setFixedHeight(7)
         layout.addWidget(self.score_bar)
 
-        # Recommended action strip (guaranteed vertical room so word-wrapped action never squishes)
+        # Recommended action strip (dynamic height-for-width so multi-line text never clips vertically)
         self.action_frame = QFrame()
-        self.action_frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
-        self.action_frame.setMinimumHeight(54)
+        self.action_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
+        self.action_frame.setMinimumHeight(68)
         action_l = QVBoxLayout(self.action_frame)
-        action_l.setContentsMargins(12, 10, 12, 10)
-        action_l.setSpacing(4)
+        action_l.setContentsMargins(14, 12, 14, 12)
+        action_l.setSpacing(6)
         self.action_title = QLabel("Önerilen Aksiyon")
         self.action_title.setStyleSheet("font-size: 12px; font-weight: 700; background: transparent;")
         action_l.addWidget(self.action_title)
         self.action_text = QLabel("")
         self.action_text.setTextFormat(Qt.TextFormat.PlainText)
         self.action_text.setWordWrap(True)
-        self.action_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.action_text.setMinimumHeight(20)
+        self.action_text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.action_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
+        self.action_text.setMinimumHeight(24)
         action_l.addWidget(self.action_text)
         self.action_frame.hide()
         layout.addWidget(self.action_frame)
@@ -131,8 +133,23 @@ class RiskResultCard(GlassCard):
         doc_h = int(doc.size().height()) + 24
         self.detail_browser.setFixedHeight(max(140, doc_h))
 
+    def _sync_action_height(self) -> None:
+        if not self.action_frame.isVisible():
+            return
+        text = self.action_text.text()
+        if not text:
+            return
+        avail_w = max(240, self.action_frame.width() - 32, self.width() - 72)
+        rect = self.action_text.fontMetrics().boundingRect(
+            0, 0, avail_w, 2000, Qt.TextFlag.TextWordWrap, text
+        )
+        text_h = max(24, rect.height() + 8)
+        self.action_text.setMinimumHeight(text_h)
+        self.action_frame.setMinimumHeight(max(68, text_h + 44))
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._sync_action_height()
         if self._auto_expand:
             self._sync_auto_expand_height()
 
@@ -219,9 +236,11 @@ class RiskResultCard(GlassCard):
             f"QProgressBar::chunk {{ background-color: {rstyle.bar}; border-radius: 3px; }}"
         )
 
-        self.category_label.setText(str(res.get("saldiri_kategorisi") or "Güvenlik Analizi"))
+        self.category_label.setText(
+            localize_analysis_text(str(res.get("saldiri_kategorisi") or "Güvenlik Analizi"), lang=self._lang)
+        )
         method = str(res.get("analiz_yontemi") or "Yerel LM Studio modeli + deterministik ön tarama")
-        self.method_label.setText(method)
+        self.method_label.setText(localize_analysis_text(method, lang=self._lang))
 
         # Allowlist / Spoof bypass banner
         if res.get("beyaz_liste"):
@@ -255,20 +274,31 @@ class RiskResultCard(GlassCard):
             self.banner_frame.hide()
 
         # Recommended action
-        action = str(res.get("onerilen_aksiyon") or "").strip()
+        action = localize_analysis_text(str(res.get("onerilen_aksiyon") or "").strip(), lang=self._lang)
         if action:
             self.action_frame.setObjectName("actionCallout")
             self.action_frame.setStyleSheet(
                 f"QFrame#actionCallout {{ background-color: {t.info_bg}; border: 1px solid {t.info_border}; border-radius: 10px; }}"
             )
             self.action_title.setStyleSheet(f"color: {t.info_fg}; font-size: 12px; font-weight: 700; background: transparent;")
-            self.action_text.setStyleSheet(f"color: {t.text_primary}; font-size: 13px; background: transparent;")
+            self.action_text.setStyleSheet(f"color: {t.text_primary}; font-size: 13px; background: transparent; padding-bottom: 2px;")
             self.action_text.setText(action)
             self.action_frame.show()
+            self._sync_action_height()
         else:
             self.action_frame.hide()
 
-        # Theme-synchronized zero-click HTML body
+        # Theme-synchronized zero-click HTML body (fully bilingual TR/EN)
+        is_en = self._lang == "en"
+        lbl_tech = "Technical Analysis:" if is_en else "Teknik Analiz:"
+        lbl_tactics = "Detected Tactics:" if is_en else "Tespit Edilen Taktikler:"
+        lbl_flags = "Local Prescan Findings:" if is_en else "Yerel Ön Tarama Bulguları:"
+        lbl_breakdown = "Deterministic Risk Breakdown:" if is_en else "Deterministik Risk Kırılımı:"
+        lbl_corr = "IOC & Incident Correlation (Contextual):" if is_en else "IOC & Olay Korelasyonu (Bağlamsal):"
+        lbl_pts = "pts" if is_en else "puan"
+        lbl_none = "Not specified" if is_en else "Belirtilmedi"
+        lbl_no_flags = "No additional prescan warnings" if is_en else "Ek ön tarama uyarısı yok"
+
         tactics = res.get("tespit_edilen_taktikler") or []
         prescan_flags = (res.get("on_tarama") or {}).get("flags") or []
         breakdown = res.get("risk_breakdown") or (res.get("on_tarama") or {}).get("risk_breakdown") or []
@@ -282,41 +312,47 @@ class RiskResultCard(GlassCard):
         tactics_html = (
             " ".join(
                 f"<span style='background:{t.subtle_bg};color:{t.text_primary};border:1px solid {t.border_hairline};"
-                f"padding:2px 8px;border-radius:8px;font-size:12px;'>{html.escape(str(item))}</span>"
+                f"padding:2px 8px;border-radius:8px;font-size:12px;'>"
+                f"{html.escape(localize_analysis_text(str(item), lang=self._lang))}</span>"
                 for item in tactics
             )
             if tactics
-            else f"<span style='color:{t.text_muted};'>Belirtilmedi</span>"
+            else f"<span style='color:{t.text_muted};'>{lbl_none}</span>"
         )
         flags_html = (
-            "".join(f"<li style='margin-bottom:3px;'>{html.escape(str(f))}</li>" for f in prescan_flags)
-            or f"<li style='color:{t.text_muted};'>Ek ön tarama uyarısı yok</li>"
+            "".join(
+                f"<li style='margin-bottom:4px;'>{html.escape(localize_analysis_text(str(f), lang=self._lang))}</li>"
+                for f in prescan_flags
+            )
+            or f"<li style='color:{t.text_muted};'>{lbl_no_flags}</li>"
         )
         breakdown_html = ""
         if breakdown:
             items = "".join(
-                f"<li style='margin-bottom:3px;'><b>{int(b.get('points', 0)):+d} puan</b> · "
-                f"{html.escape(str(b.get('description_tr', b.get('code', ''))))}</li>"
+                f"<li style='margin-bottom:4px;'><b>{int(b.get('points', 0)):+d} {lbl_pts}</b> · "
+                f"{html.escape(localize_analysis_text(str(b.get('description_tr', b.get('code', ''))), lang=self._lang))}</li>"
                 for b in breakdown[:10]
                 if isinstance(b, dict)
             )
             if items:
-                breakdown_html = f"<p style='margin:10px 0 4px 0;'><b>Deterministik Risk Kırılımı:</b></p><ul style='margin:0 0 8px 18px;'>{items}</ul>"
+                breakdown_html = f"<p style='margin:12px 0 4px 0;'><b>{lbl_breakdown}</b></p><ul style='margin:0 0 8px 18px;'>{items}</ul>"
 
         corr_html = ""
         if isinstance(corr, dict) and (corr.get("notes_tr") or corr.get("recurring_iocs")):
             c_notes = "".join(
-                f"<li>{html.escape(str(n))}</li>" for n in (corr.get("notes_tr") or [])
+                f"<li>{html.escape(localize_analysis_text(str(n), lang=self._lang))}</li>"
+                for n in (corr.get("notes_tr") or [])
             )
             if c_notes:
-                corr_html = f"<p style='margin:10px 0 4px 0;'><b>IOC & Olay Korelasyonu (Bağlamsal):</b></p><ul style='margin:0 0 8px 18px;'>{c_notes}</ul>"
+                corr_html = f"<p style='margin:12px 0 4px 0;'><b>{lbl_corr}</b></p><ul style='margin:0 0 8px 18px;'>{c_notes}</ul>"
 
+        tech_text = localize_analysis_text(defang_text(str(res.get("teknik_analiz", "—"))), lang=self._lang)
         body_html = (
-            f"<div style='font-family:Segoe UI,sans-serif;font-size:13.5px;color:{t.text_primary};line-height:1.45;'>"
+            f"<div style='font-family:Segoe UI,sans-serif;font-size:13.5px;color:{t.text_primary};line-height:1.5;'>"
             f"{meta_html}"
-            f"<p style='margin:0 0 8px 0;'><b>Teknik Analiz:</b><br>{html.escape(defang_text(str(res.get('teknik_analiz', '—'))))}</p>"
-            f"<p style='margin:8px 0 6px 0;'><b>Tespit Edilen Taktikler:</b><br>{tactics_html}</p>"
-            f"<p style='margin:10px 0 4px 0;'><b>Yerel Ön Tarama Bulguları:</b></p><ul style='margin:0 0 8px 18px;'>{flags_html}</ul>"
+            f"<p style='margin:0 0 10px 0;'><b>{lbl_tech}</b><br>{html.escape(tech_text)}</p>"
+            f"<p style='margin:10px 0 6px 0;'><b>{lbl_tactics}</b><br>{tactics_html}</p>"
+            f"<p style='margin:12px 0 4px 0;'><b>{lbl_flags}</b></p><ul style='margin:0 0 8px 18px;'>{flags_html}</ul>"
             f"{breakdown_html}"
             f"{corr_html}"
             f"</div>"

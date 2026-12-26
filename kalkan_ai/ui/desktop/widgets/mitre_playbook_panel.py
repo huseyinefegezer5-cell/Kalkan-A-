@@ -71,6 +71,13 @@ class MitrePlaybookPanel(QWidget):
         self.advisory_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         outer.addWidget(self.advisory_label)
 
+        self.bod2604_banner = QLabel()
+        self.bod2604_banner.setTextFormat(Qt.TextFormat.PlainText)
+        self.bod2604_banner.setProperty("role", "caption")
+        self.bod2604_banner.setWordWrap(True)
+        self.bod2604_banner.hide()
+        outer.addWidget(self.bod2604_banner)
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self._content = QWidget()
@@ -150,6 +157,17 @@ class MitrePlaybookPanel(QWidget):
             self.progress_badge.setText(self._tr("mitre.progress_badge", "İlerleme: {done}/{total}", done=done, total=total))
         else:
             self.progress_badge.setText(self._tr("mitre.progress_none", "İlerleme: —"))
+        has_bod2604 = any(m.technique_id == "BOD-26-04" for m in self._matches)
+        if has_bod2604:
+            self.bod2604_banner.setText(
+                self._tr(
+                    "bod2604.playbook_notice",
+                    "BOD 26-04 · 5 Adımlı Yıkıcı Olmayan Adli Triyaj (Analist Onaylı)",
+                )
+            )
+            self.bod2604_banner.show()
+        else:
+            self.bod2604_banner.hide()
 
     def _on_checkbox_toggled(self, tech_id: str, step_id: str, checked: bool) -> None:
         self._progress[(tech_id, step_id)] = bool(checked)
