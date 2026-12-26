@@ -79,7 +79,23 @@ class SocAssistantResponse(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _normalize_keys(cls, data: Any) -> Any:
-        return normalize_turkish_json_keys(data)
+        norm = normalize_turkish_json_keys(data)
+        if isinstance(norm, dict):
+            # Reduce small-model (7B/8B) schema errors when list fields arrive as a single string or None
+            for list_field in ("dayanak_kayitlar", "onerilen_adimlar"):
+                val = norm.get(list_field)
+                if val is None:
+                    norm[list_field] = []
+                elif isinstance(val, str):
+                    cleaned = val.strip()
+                    norm[list_field] = [cleaned] if cleaned else []
+                elif isinstance(val, list):
+                    norm[list_field] = [str(item).strip() for item in val if item is not None and str(item).strip()]
+            if norm.get("belirsizlik_notu") is None:
+                norm["belirsizlik_notu"] = ""
+            if norm.get("risk_degerlendirmesi") is None:
+                norm["risk_degerlendirmesi"] = "BILGI"
+        return norm
 
     @field_validator("yanit")
     @classmethod
@@ -117,6 +133,12 @@ class SocAssistantResponse(BaseModel):
 
 MAX_LLM_JSON_CHARS = 100_000
 MAX_JSON_BRACE_PROBES = 64
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+
+
+def _strip_trailing_commas(candidate: str) -> str:
+    """Remove trailing commas before closing braces/brackets emitted by smaller local LLMs."""
+    return _TRAILING_COMMA_RE.sub(r"\1", candidate)
 
 
 def _extract_balanced_json_object(text: str) -> dict[str, Any] | None:
@@ -150,12 +172,14 @@ def _extract_balanced_json_object(text: str) -> dict[str, Any] | None:
                 depth -= 1
                 if depth == 0:
                     candidate = text[start : j + 1]
-                    try:
-                        parsed = json.loads(candidate)
-                        if isinstance(parsed, dict):
-                            return parsed
-                    except (json.JSONDecodeError, RecursionError):
-                        break
+                    for attempt in (candidate, _strip_trailing_commas(candidate)):
+                        try:
+                            parsed = json.loads(attempt)
+                            if isinstance(parsed, dict):
+                                return parsed
+                        except (json.JSONDecodeError, RecursionError):
+                            continue
+                    break
         i = start + 1
     return None
 

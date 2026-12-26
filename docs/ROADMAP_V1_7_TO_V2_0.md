@@ -39,10 +39,10 @@
 - [x] `7F` — Tam TR/EN deterministik analiz + eski DB gösterim çevirisi, v1.7.0 "Nasıl Kullanılır / How to Use" rehberi, `Source` sütunu & ferah UX cilası (`517/517`, `106/106` güvenlik, `716/716` i18n)
 
 ### v1.8.0 — Korelasyon, Infostealer / Açık AI Portu Avı & Yerel AI Optimizasyonu (Kaynak + Tag, EXE yok)
-- [ ] `8A` — Kanıt güvenli çok sinyalli korelasyon (`CVE_TEXT_MENTION` vs doğrulanmış kanıt, `127.0.0.1`/`localhost` dışlama, O(N²) sınırı) + yanlış alarm geri bildirim kalibrasyonu (clamping korumalı) + **canlı QA'dan kalan 2 EN çeviri eksiği:** RiskCard başlığındaki `Manuel mesaj` ve varsayılan `Olayı inceleyin ve ilgili kaynağı bağımsız doğrulayın.` aksiyon dizesini `helpers.py` / `risk_card.py` içinde EN modda çevir + rehber + ferah UI + Mini Red-Team
-- [ ] `8B` — Salt okunur açık AI portu (`0.0.0.0` Ollama/LM Studio/`llama-server`) tespiti, infostealer & kalıcılık/zamanlanmış görev avcısı + TR/EN + rehber + ferah UI + Mini Red-Team
-- [ ] `8C` — Model orkestrasyonu, VRAM (8 GB / RTX 4070 profili) & bağlam bütçesi, kademeli özetleme + TR/EN + rehber + ferah UI + Mini Red-Team
-- [ ] `8D` — v1.8.0 Final uçtan uca test, çapraz kırmızı takım, açık kapatma → Canlı QA & `v1.8.0` Git Push
+- [x] `8A` — Kanıt güvenli çok sinyalli korelasyon (`CVE_TEXT_MENTION` vs doğrulanmış kanıt, `127.0.0.1`/`localhost` dışlama, O(N²) sınırı) + yanlış alarm geri bildirim kalibrasyonu (clamping korumalı) + **canlı QA'dan kalan 2 EN çeviri eksiği:** RiskCard başlığındaki `Manuel mesaj` ve varsayılan `Olayı inceleyin ve ilgili kaynağı bağımsız doğrulayın.` aksiyon dizesini `helpers.py` / `risk_card.py` içinde EN modda çevir + rehber + ferah UI + Mini Red-Team
+- [x] `8B` — Salt okunur açık AI portu (`0.0.0.0` Ollama/LM Studio/`llama-server`) tespiti, infostealer & kalıcılık/zamanlanmış görev avcısı + TR/EN + rehber + ferah UI + Mini Red-Team
+- [x] `8C` — Model orkestrasyonu, VRAM (8 GB / RTX 4070 profili) & bağlam bütçesi, kademeli özetleme + TR/EN + rehber + ferah UI + Mini Red-Team
+- [x] `8D` — v1.8.0 Final uçtan uca test, çapraz kırmızı takım, açık kapatma → Canlı QA & `v1.8.0` Git Push
 
 ### v1.9.0 — Fuzzing, S7–S9 Araç Aktivasyonu, Birleşik Kanıt Paketi & Genel UX (Kaynak + Tag, EXE yok)
 - [ ] `9A` — `hypothesis` sürekli fuzzing (`prescan`, `clickfix_normalizer`, `custom_rule_engine`, `ioc_importer`, `vscode_tasks_scanner`, STIX/JSON) + `bandit`/`ruff`/`pip-audit` (`S7–S9`) kurulum ve zorunlu `PASS` + SBOM

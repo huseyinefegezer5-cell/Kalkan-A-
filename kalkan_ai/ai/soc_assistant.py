@@ -22,9 +22,15 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from kalkan_ai.ai.local_llm import LocalLMStudioClient
+from kalkan_ai.ai.local_llm import InferenceMetrics, LocalLMStudioClient
+from kalkan_ai.ai.model_orchestrator import LocalModelOrchestrator
 from kalkan_ai.ai.prompt_manager import SOC_SYSTEM_PROMPT, build_soc_assistant_prompt
 from kalkan_ai.ai.response_validator import SocAssistantResponse
+from kalkan_ai.ai.staged_summarizer import (
+    MAX_STAGED_SCAN_CHARS,
+    compact_grounded_context,
+    condense_long_soc_input,
+)
 from kalkan_ai.core.exceptions import LLMConnectionError, LLMSchemaError, LocalLLMOfflineError
 from kalkan_ai.core.logging import get_logger
 from kalkan_ai.core.sanitization import redact_credentials, redact_sensitive_preview, redact_url_secrets
@@ -469,6 +475,13 @@ class SocAssistantAnswer:
     pii_masked_count: int = 0
     pii_masked_breakdown: dict[str, int] = field(default_factory=dict)
     render_sanitized_count: int = 0
+    staged_summarization_used: bool = False
+    original_input_chars: int = 0
+    condensed_input_chars: int = 0
+    context_budget_profile: str = ""
+    ttft_ms: float | None = None
+    total_latency_ms: float = 0.0
+    schema_repair_retried: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -495,6 +508,13 @@ class SocAssistantAnswer:
             "pii_masked_count": self.pii_masked_count,
             "pii_masked_breakdown": dict(self.pii_masked_breakdown),
             "render_sanitized_count": self.render_sanitized_count,
+            "staged_summarization_used": self.staged_summarization_used,
+            "original_input_chars": self.original_input_chars,
+            "condensed_input_chars": self.condensed_input_chars,
+            "context_budget_profile": self.context_budget_profile,
+            "ttft_ms": self.ttft_ms,
+            "total_latency_ms": self.total_latency_ms,
+            "schema_repair_retried": self.schema_repair_retried,
         }
 
 
@@ -508,6 +528,7 @@ class SocAssistant:
         llm_client: LocalLMStudioClient | None = None,
         ioc_engine: IocEngine | None = None,
         rag_index: LocalRagIndex | None = None,
+        orchestrator: LocalModelOrchestrator | None = None,
         cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
         max_cache_entries: int = DEFAULT_MAX_CACHE_ENTRIES,
         clock_fn: Callable[[], float] = time.monotonic,
@@ -516,6 +537,7 @@ class SocAssistant:
         self.llm_client = llm_client
         self.ioc_engine = ioc_engine or IocEngine()
         self.rag_index = rag_index
+        self.orchestrator = orchestrator or LocalModelOrchestrator()
         self.cache_ttl_seconds = max(0.0, float(cache_ttl_seconds))
         self.max_cache_entries = max(1, int(max_cache_entries))
         self._clock = clock_fn
@@ -778,75 +800,152 @@ class SocAssistant:
         unverified_refs: list[str] | tuple[str, ...] = (),
         rag_enabled: bool = False,
         rag_hits: list[RagHit] | tuple[RagHit, ...] = (),
+        rag_injection_detected: bool = False,
+        pii_masked_count: int = 0,
+        pii_masked_breakdown: dict[str, int] | None = None,
+        staged_summarization_used: bool = False,
+        original_input_chars: int = 0,
+        condensed_input_chars: int = 0,
+        context_budget_profile: str = "",
+        lang: str = "tr",
     ) -> SocAssistantAnswer:
+        is_en = str(lang or "tr").strip().lower().startswith("en")
         ov = context.get("ozet") or {}
         if reason_type == "schema_error":
-            headline = (
-                "Yerel LM Studio çevrimiçi ancak model yanıtı beklenen JSON şemasına uymadığı için "
-                "(en fazla 1 onarım denemesi sonrası) salt okunur yerel SOC kayıtlarından deterministik özet sunuluyor:"
-            )
-            note = f"Model JSON/şema doğrulama hatası: {reason}"
-            action_step = (
-                "Deterministik analiz özellikleri çalışmaya devam etmektedir; LM Studio'daki aktif modelin "
-                "JSON çıktı ayarlarını veya reasoning modunu kontrol edip soruyu yeniden deneyebilirsiniz."
-            )
+            if is_en:
+                headline = (
+                    "Local AI is online, but the model output did not match the required JSON schema "
+                    "(after at most 1 repair attempt); showing a deterministic summary from read-only local SOC records:"
+                )
+                note = f"Model JSON/schema validation error: {reason}"
+                action_step = (
+                    "Deterministic analysis remains active; check the active model's JSON output settings "
+                    "or reasoning mode and retry your question."
+                )
+            else:
+                headline = (
+                    "Yerel LM Studio çevrimiçi ancak model yanıtı beklenen JSON şemasına uymadığı için "
+                    "(en fazla 1 onarım denemesi sonrası) salt okunur yerel SOC kayıtlarından deterministik özet sunuluyor:"
+                )
+                note = f"Model JSON/şema doğrulama hatası: {reason}"
+                action_step = (
+                    "Deterministik analiz özellikleri çalışmaya devam etmektedir; LM Studio'daki aktif modelin "
+                    "JSON çıktı ayarlarını veya reasoning modunu kontrol edip soruyu yeniden deneyebilirsiniz."
+                )
             is_offline = False
         elif reason_type == "unverified_references":
-            headline = (
-                "Yerel model yanıtında doğrulanabilir yerel SOC kaydı bulunmadığı ve geçersiz referanslar "
-                "tespit edildiği için salt okunur yerel kayıtlardan deterministik özet sunuluyor:"
-            )
-            note = (
-                "Doğrulanamayan model referansları nedeniyle deterministik özete dönüldü: "
-                + ", ".join(str(x) for x in list(unverified_refs)[:5])
-            )
-            action_step = (
-                "Yalnızca aşağıda doğrulanmış yerel SOC kayıtlarını esas alın; bilinmeyen CVE/olay/IOC "
-                "kimliklerini harici resmî kaynaklardan ayrıca doğrulayın."
-            )
+            if is_en:
+                headline = (
+                    "The local model response contained unverified references with no grounded local SOC records; "
+                    "showing a deterministic summary from read-only local records:"
+                )
+                note = (
+                    "Switched to deterministic summary due to unverified model references: "
+                    + ", ".join(str(x) for x in list(unverified_refs)[:5])
+                )
+                action_step = (
+                    "Rely only on the verified local SOC records below; independently verify unknown "
+                    "CVE/incident/IOC identifiers via official sources."
+                )
+            else:
+                headline = (
+                    "Yerel model yanıtında doğrulanabilir yerel SOC kaydı bulunmadığı ve geçersiz referanslar "
+                    "tespit edildiği için salt okunur yerel kayıtlardan deterministik özet sunuluyor:"
+                )
+                note = (
+                    "Doğrulanamayan model referansları nedeniyle deterministik özete dönüldü: "
+                    + ", ".join(str(x) for x in list(unverified_refs)[:5])
+                )
+                action_step = (
+                    "Yalnızca aşağıda doğrulanmış yerel SOC kayıtlarını esas alın; bilinmeyen CVE/olay/IOC "
+                    "kimliklerini harici resmî kaynaklardan ayrıca doğrulayın."
+                )
             is_offline = False
         elif reason_type == "narrative_guard":
-            headline = (
-                "Yüksek/kritik deterministik bulgularla çelişen güvenli model anlatımı güvenlik politikası gereği "
-                "engellendi; salt okunur yerel SOC kayıtlarından deterministik özet sunuluyor:"
-            )
-            note_parts = []
-            if downgrade_blocked:
-                note_parts.append("Deterministik risk tabanı korundu (model risk seviyesini düşüremedi).")
-            if injection_detected:
-                note_parts.append("Girdide prompt injection kalıbı tespit edildi ve izole edildi.")
-            note_parts.append(reason or "Çelişkili güvenli model anlatımı engellendi.")
-            note = " ".join(note_parts)
-            action_step = (
-                "Yüksek/kritik riskli olayları Uyarı Merkezi'nden inceleyin; şüpheli bağlantıları açmayın "
-                "ve kimlik/ödeme bilgisini paylaşmadan resmî kanaldan doğrulayın."
-            )
+            if is_en:
+                headline = (
+                    "A reassuring model narrative contradicting HIGH/CRITICAL deterministic findings was blocked "
+                    "by security policy; showing a deterministic summary from read-only local SOC records:"
+                )
+                note_parts = []
+                if downgrade_blocked:
+                    note_parts.append("Deterministic risk floor preserved (model could not downgrade risk level).")
+                if injection_detected:
+                    note_parts.append("Prompt injection pattern detected in input and isolated.")
+                note_parts.append(reason or "Contradictory safe narrative blocked.")
+                note = " ".join(note_parts)
+                action_step = (
+                    "Review HIGH/CRITICAL incidents in Alert Center; do not open suspicious links "
+                    "or share credentials/payments without independent verification."
+                )
+            else:
+                headline = (
+                    "Yüksek/kritik deterministik bulgularla çelişen güvenli model anlatımı güvenlik politikası gereği "
+                    "engellendi; salt okunur yerel SOC kayıtlarından deterministik özet sunuluyor:"
+                )
+                note_parts = []
+                if downgrade_blocked:
+                    note_parts.append("Deterministik risk tabanı korundu (model risk seviyesini düşüremedi).")
+                if injection_detected:
+                    note_parts.append("Girdide prompt injection kalıbı tespit edildi ve izole edildi.")
+                note_parts.append(reason or "Çelişkili güvenli model anlatımı engellendi.")
+                note = " ".join(note_parts)
+                action_step = (
+                    "Yüksek/kritik riskli olayları Uyarı Merkezi'nden inceleyin; şüpheli bağlantıları açmayın "
+                    "ve kimlik/ödeme bilgisini paylaşmadan resmî kanaldan doğrulayın."
+                )
             is_offline = False
         else:
-            headline = (
-                "Yerel LM Studio modeli şu anda çevrimdışı olduğu için salt okunur yerel SOC kayıtlarından "
-                "deterministik özet sunuluyor:"
-            )
-            note = f"Yerel LLM çevrimdışı: {reason}"
-            action_step = (
-                "Deterministik analiz özellikleri çalışmaya devam etmektedir; ayrıntılı Türkçe yapay zekâ "
-                "yorumu için LM Studio yerel sunucusunu (127.0.0.1:1234) başlatıp tekrar deneyin."
-            )
+            if is_en:
+                headline = (
+                    "Local AI server is currently offline; showing a deterministic summary from read-only "
+                    "local SOC records:"
+                )
+                note = f"Local LLM offline: {reason}"
+                action_step = (
+                    "Deterministic analysis remains active; start your local AI server (127.0.0.1) "
+                    "and retry for detailed local AI commentary."
+                )
+            else:
+                headline = (
+                    "Yerel LM Studio modeli şu anda çevrimdışı olduğu için salt okunur yerel SOC kayıtlarından "
+                    "deterministik özet sunuluyor:"
+                )
+                note = f"Yerel LLM çevrimdışı: {reason}"
+                action_step = (
+                    "Deterministik analiz özellikleri çalışmaya devam etmektedir; ayrıntılı Türkçe yapay zekâ "
+                    "yorumu için LM Studio yerel sunucusunu (127.0.0.1:1234) başlatıp tekrar deneyin."
+                )
             is_offline = True
 
-        lines = [
-            headline,
-            f"- Toplam analiz: {ov.get('toplam_analiz', 0)} (Yüksek/Kritik tespit: {ov.get('yuksek_ve_kritik_tespit', 0)})",
-            f"- Açık olaylar: {ov.get('acik_olaylar', 0)} (Yeni: {ov.get('yeni_olaylar', 0)})",
-            f"- Tekrarlayan IOC sayısı: {ov.get('tekrarlayan_ioc_sayisi', 0)}",
-            f"- Yerel CVE önbelleği: {ov.get('yerel_cve_sayisi', 0)} (KEV: {ov.get('yerel_kev_cve_sayisi', 0)})",
-        ]
-        if injection_detected:
-            lines.append("- Uyarı: Soruda prompt injection imzası tespit edildi; yönlendirme dikkate alınmadı.")
-        if rag_hits:
-            lines.append(f"- Yerel Bilgi Tabanı (RAG) eşleşmeleri ({len(rag_hits)}):")
-            for h in rag_hits[:5]:
-                lines.append(f"  • {h.badge} {h.title}: {redact_sensitive_preview(h.snippet, max_len=140)}")
+        if is_en:
+            lines = [
+                headline,
+                f"- Total analyses: {ov.get('toplam_analiz', 0)} (High/Critical detections: {ov.get('yuksek_ve_kritik_tespit', 0)})",
+                f"- Open incidents: {ov.get('acik_olaylar', 0)} (New: {ov.get('yeni_olaylar', 0)})",
+                f"- Recurring IOCs: {ov.get('tekrarlayan_ioc_sayisi', 0)}",
+                f"- Local CVE cache: {ov.get('yerel_cve_sayisi', 0)} (KEV: {ov.get('yerel_kev_cve_sayisi', 0)})",
+            ]
+            if injection_detected:
+                lines.append("- Warning: Prompt injection signature detected in input; untrusted instructions ignored.")
+            if rag_hits:
+                lines.append(f"- Local Knowledge Base (RAG) matches ({len(rag_hits)}):")
+                for h in rag_hits[:5]:
+                    lines.append(f"  • {h.badge} {h.title}: {redact_sensitive_preview(h.snippet, max_len=140)}")
+        else:
+            lines = [
+                headline,
+                f"- Toplam analiz: {ov.get('toplam_analiz', 0)} (Yüksek/Kritik tespit: {ov.get('yuksek_ve_kritik_tespit', 0)})",
+                f"- Açık olaylar: {ov.get('acik_olaylar', 0)} (Yeni: {ov.get('yeni_olaylar', 0)})",
+                f"- Tekrarlayan IOC sayısı: {ov.get('tekrarlayan_ioc_sayisi', 0)}",
+                f"- Yerel CVE önbelleği: {ov.get('yerel_cve_sayisi', 0)} (KEV: {ov.get('yerel_kev_cve_sayisi', 0)})",
+            ]
+            if injection_detected:
+                lines.append("- Uyarı: Soruda prompt injection imzası tespit edildi; yönlendirme dikkate alınmadı.")
+            if rag_hits:
+                lines.append(f"- Yerel Bilgi Tabanı (RAG) eşleşmeleri ({len(rag_hits)}):")
+                for h in rag_hits[:5]:
+                    lines.append(f"  • {h.badge} {h.title}: {redact_sensitive_preview(h.snippet, max_len=140)}")
 
         refs: list[str] = []
         for item in context.get("secili_olaylar") or context.get("son_olaylar") or []:
@@ -879,6 +978,13 @@ class SocAssistant:
             unverified_references=tuple(str(x) for x in unverified_refs),
             rag_enabled=rag_enabled,
             rag_hits=tuple(h.to_dict() for h in rag_hits),
+            rag_injection_detected=rag_injection_detected,
+            pii_masked_count=int(pii_masked_count or 0),
+            pii_masked_breakdown=dict(pii_masked_breakdown or {}),
+            staged_summarization_used=bool(staged_summarization_used),
+            original_input_chars=int(original_input_chars or 0),
+            condensed_input_chars=int(condensed_input_chars or 0),
+            context_budget_profile=str(context_budget_profile or ""),
         )
 
     def _build_offline_answer(
@@ -891,6 +997,14 @@ class SocAssistant:
         reason: str,
         rag_enabled: bool = False,
         rag_hits: list[RagHit] | tuple[RagHit, ...] = (),
+        rag_injection_detected: bool = False,
+        pii_masked_count: int = 0,
+        pii_masked_breakdown: dict[str, int] | None = None,
+        staged_summarization_used: bool = False,
+        original_input_chars: int = 0,
+        condensed_input_chars: int = 0,
+        context_budget_profile: str = "",
+        lang: str = "tr",
     ) -> SocAssistantAnswer:
         return self._build_deterministic_fallback(
             context=context,
@@ -901,6 +1015,14 @@ class SocAssistant:
             reason_type="connection_error",
             rag_enabled=rag_enabled,
             rag_hits=rag_hits,
+            rag_injection_detected=rag_injection_detected,
+            pii_masked_count=pii_masked_count,
+            pii_masked_breakdown=pii_masked_breakdown,
+            staged_summarization_used=staged_summarization_used,
+            original_input_chars=original_input_chars,
+            condensed_input_chars=condensed_input_chars,
+            context_budget_profile=context_budget_profile,
+            lang=lang,
         )
 
     def _cache_key(
@@ -948,6 +1070,13 @@ class SocAssistant:
             pii_masked_count=answer.pii_masked_count,
             pii_masked_breakdown=dict(answer.pii_masked_breakdown),
             render_sanitized_count=answer.render_sanitized_count,
+            staged_summarization_used=answer.staged_summarization_used,
+            original_input_chars=answer.original_input_chars,
+            condensed_input_chars=answer.condensed_input_chars,
+            context_budget_profile=answer.context_budget_profile,
+            ttft_ms=answer.ttft_ms,
+            total_latency_ms=answer.total_latency_ms,
+            schema_repair_retried=answer.schema_repair_retried,
         )
 
     def _put_cached(self, key: str, answer: SocAssistantAnswer) -> None:
@@ -968,28 +1097,41 @@ class SocAssistant:
         use_rag: bool = False,
         rag_top_k: int = DEFAULT_RAG_TOP_K,
         rag_source_types: list[str] | tuple[str, ...] | None = None,
+        lang: str = "tr",
     ) -> SocAssistantAnswer:
-        """Answer a Turkish SOC analyst question using strictly local DB tools, optional FTS5 RAG, and local LLM."""
+        """Answer a SOC analyst question using strictly local DB tools, optional FTS5 RAG, VRAM budget & local LLM."""
         if not question or not question.strip():
             raise ValueError("SOC asistanı için bir soru girin.")
 
-        bounded_question = question.strip()[:MAX_QUESTION_CHARS]
-        was_truncated = len(question.strip()) > MAX_QUESTION_CHARS
+        raw_stripped = question.strip()
+        budget = self.orchestrator.get_budget_profile()
+        scan_question = raw_stripped[:MAX_STAGED_SCAN_CHARS]
+        was_truncated = len(raw_stripped) > MAX_STAGED_SCAN_CHARS
 
-        # 1. Check for prompt injection (including Unicode/BiDi/homoglyph evasion) BEFORE calling LLM
-        std_l, tr_l = fold_turkish(bounded_question)
-        inj = analyze_prompt_injection(bounded_question, std_l, tr_l, has_other_risk_signals=False)
-        shield_q = detect_prompt_rag_injection(bounded_question, source="user_question")
+        # 1. Check for prompt injection (including Unicode/BiDi/homoglyph evasion) on FULL scanned input BEFORE condensation
+        std_l, tr_l = fold_turkish(scan_question)
+        inj = analyze_prompt_injection(scan_question, std_l, tr_l, has_other_risk_signals=False)
+        shield_q = detect_prompt_rag_injection(scan_question, source="user_question")
         injection_detected = bool(
             inj["matches"] or inj["has_tag_escape"] or inj["verdict_override"] or shield_q.detected
         )
 
-        # 1b. Pre-LLM GenAI data-leakage masking (PII / API keys / bearer tokens / private IPv4)
-        mask_res = mask_for_local_llm(bounded_question, max_chars=MAX_QUESTION_CHARS)
-        masked_question = mask_res.masked_text
+        # 1b. Pre-LLM GenAI data-leakage masking (PII / API keys / bearer tokens / private IPv4) on FULL scanned input
+        mask_res = mask_for_local_llm(scan_question, max_chars=MAX_STAGED_SCAN_CHARS)
+
+        # 1c. PAKET 8C: Deterministic staged summarization for long logs & multi-IOC inputs
+        staged_digest = condense_long_soc_input(
+            mask_res.masked_text,
+            budget=budget,
+            ioc_engine=self.ioc_engine,
+            lang=lang,
+        )
+        masked_question = staged_digest.condensed_text
+        bounded_question = scan_question[:MAX_QUESTION_CHARS]
 
         # 2. Gather minimal read-only DB context
-        context, tools_used, db_floor = self._gather_grounded_context(bounded_question)
+        context, tools_used, db_floor = self._gather_grounded_context(scan_question)
+        context, ctx_compacted = compact_grounded_context(context, max_chars=budget.max_context_chars)
 
         # 2b. Optional SQLite FTS5 Local RAG retrieval (PAKET 4E + PAKET 7C indirect RAG shield)
         rag_hits: list[RagHit] = []
@@ -1014,7 +1156,7 @@ class SocAssistant:
                     injection_detected = True
             rag_context_block = build_untrusted_rag_context(
                 rag_hits,
-                max_chars=DEFAULT_MAX_RAG_CONTEXT_CHARS,
+                max_chars=min(DEFAULT_MAX_RAG_CONTEXT_CHARS, budget.max_rag_chars),
             )
             tools_used.append("local_rag_fts5")
 
@@ -1035,9 +1177,9 @@ class SocAssistant:
             if _RISK_RANK[inj_floor] > _RISK_RANK[effective_floor]:
                 effective_floor = inj_floor
 
-        # 3. Repeat-request deduplication cache (auto-invalidates whenever DB context or RAG hits change)
+        # 3. Repeat-request deduplication cache (auto-invalidates whenever DB context, RAG hits, lang, or budget changes)
         cache_key = self._cache_key(
-            bounded_question,
+            f"{str(lang or 'tr').lower()}||{budget.profile_id}||{scan_question}",
             context,
             rag_enabled=rag_active,
             rag_hits=rag_hits,
@@ -1047,9 +1189,24 @@ class SocAssistant:
             if cached is not None:
                 return cached
 
+        fallback_telemetry: dict[str, Any] = {
+            "rag_injection_detected": rag_injection_detected,
+            "pii_masked_count": mask_res.total_masked,
+            "pii_masked_breakdown": dict(mask_res.counts_by_type),
+            "staged_summarization_used": bool(staged_digest.applied or ctx_compacted),
+            "original_input_chars": staged_digest.original_chars,
+            "condensed_input_chars": staged_digest.condensed_chars,
+            "context_budget_profile": budget.profile_id,
+            "lang": lang,
+        }
+
         # 4. Local LM Studio / Ollama invocation (zero external cloud LLM fallback)
         if self.llm_client is None:
-            reason = "Yerel LM Studio istemcisi yapılandırılmamış."
+            reason = (
+                "Local AI client is not configured."
+                if str(lang or "tr").strip().lower().startswith("en")
+                else "Yerel LM Studio istemcisi yapılandırılmamış."
+            )
             if not allow_offline_summary:
                 raise LocalLLMOfflineError(reason)
             return self._build_offline_answer(
@@ -1060,15 +1217,18 @@ class SocAssistant:
                 reason=reason,
                 rag_enabled=rag_active,
                 rag_hits=rag_hits,
+                **fallback_telemetry,
             )
 
         prompt = build_soc_assistant_prompt(
             masked_question,
             context,
-            max_context_chars=MAX_CONTEXT_CHARS,
+            max_context_chars=budget.max_context_chars,
             rag_context=rag_context_block,
-            max_rag_chars=DEFAULT_MAX_RAG_CONTEXT_CHARS,
+            max_rag_chars=budget.max_rag_chars,
+            lang=lang,
         )
+        t_infer_start = self._clock()
         try:
             chat_kwargs: dict[str, Any] = {
                 "system_prompt": SOC_SYSTEM_PROMPT,
@@ -1076,6 +1236,8 @@ class SocAssistant:
             }
             if on_token is not None:
                 chat_kwargs["on_token"] = on_token
+            if isinstance(self.llm_client, LocalLMStudioClient):
+                chat_kwargs["max_tokens"] = budget.max_output_tokens
             raw_llm = self.llm_client.chat_json(
                 prompt,
                 SocAssistantResponse,
@@ -1095,8 +1257,25 @@ class SocAssistant:
                 reason_type="connection_error",
                 rag_enabled=rag_active,
                 rag_hits=rag_hits,
+                **fallback_telemetry,
             )
         except (LLMSchemaError, ValueError) as exc:
+            elapsed_ms = round(max(0.0, (self._clock() - t_infer_start) * 1000.0), 1)
+            raw_metrics = getattr(self.llm_client, "last_inference_metrics", None)
+            metrics = raw_metrics if isinstance(raw_metrics, InferenceMetrics) else None
+            self.orchestrator.record_inference(
+                backend=str(getattr(self.llm_client, "backend", "local")),
+                model=str(getattr(self.llm_client, "model", "")),
+                ttft_ms=metrics.ttft_ms if metrics is not None else None,
+                total_latency_ms=metrics.total_latency_ms if metrics is not None else elapsed_ms,
+                streamed=metrics.streamed if metrics is not None else False,
+                prompt_chars=len(prompt),
+                output_chars=metrics.output_chars if metrics is not None else 0,
+                schema_valid=False,
+                repair_retried=metrics.repair_retried if metrics is not None else True,
+                staged_summarized=bool(staged_digest.applied or ctx_compacted),
+                profile_id=budget.profile_id,
+            )
             safe_reason = sanitize_exception_for_log(redact_credentials(str(exc)))
             _logger.warning("SOC Asistanı yerel LLM şema/JSON hatası: %s", safe_reason)
             if not allow_offline_summary:
@@ -1106,10 +1285,15 @@ class SocAssistant:
                 tools_used=tools_used,
                 floor=effective_floor,
                 injection_detected=injection_detected,
-                reason="Yerel model beklenen JSON biçimini üretemediği için deterministik yerel özete geçildi.",
+                reason=(
+                    "Local model could not produce the expected JSON schema; switched to deterministic local summary."
+                    if str(lang or "tr").strip().lower().startswith("en")
+                    else "Yerel model beklenen JSON biçimini üretemediği için deterministik yerel özete geçildi."
+                ),
                 reason_type="schema_error",
                 rag_enabled=rag_active,
                 rag_hits=rag_hits,
+                **fallback_telemetry,
             )
         except RuntimeError as exc:
             safe_reason = sanitize_exception_for_log(redact_credentials(str(exc)))
@@ -1125,7 +1309,28 @@ class SocAssistant:
                 reason_type="connection_error",
                 rag_enabled=rag_active,
                 rag_hits=rag_hits,
+                **fallback_telemetry,
             )
+
+        elapsed_ms = round(max(0.0, (self._clock() - t_infer_start) * 1000.0), 1)
+        raw_metrics = getattr(self.llm_client, "last_inference_metrics", None)
+        metrics = raw_metrics if isinstance(raw_metrics, InferenceMetrics) else None
+        ttft_ms = metrics.ttft_ms if metrics is not None else None
+        total_latency_ms = metrics.total_latency_ms if metrics is not None else elapsed_ms
+        repair_retried = metrics.repair_retried if metrics is not None else False
+        self.orchestrator.record_inference(
+            backend=str(getattr(self.llm_client, "backend", "local")),
+            model=str(getattr(self.llm_client, "model", "")),
+            ttft_ms=ttft_ms,
+            total_latency_ms=total_latency_ms,
+            streamed=metrics.streamed if metrics is not None else False,
+            prompt_chars=len(prompt),
+            output_chars=metrics.output_chars if metrics is not None else 0,
+            schema_valid=True,
+            repair_retried=repair_retried,
+            staged_summarized=bool(staged_digest.applied or ctx_compacted),
+            profile_id=budget.profile_id,
+        )
 
         # 5. Enforce deterministic risk floor (LLM can NEVER downgrade risk below grounded floor)
         llm_risk = str(raw_llm.get("risk_degerlendirmesi") or "BILGI").upper()
@@ -1147,12 +1352,17 @@ class SocAssistant:
                 tools_used=tools_used,
                 floor=final_risk,
                 injection_detected=injection_detected,
-                reason="Model yanıtındaki referanslar yerel kayıtlarda doğrulanamadı.",
+                reason=(
+                    "Model response references could not be verified in local records."
+                    if str(lang or "tr").strip().lower().startswith("en")
+                    else "Model yanıtındaki referanslar yerel kayıtlarda doğrulanamadı."
+                ),
                 reason_type="unverified_references",
                 downgrade_blocked=downgrade_blocked,
                 unverified_refs=unverified_refs,
                 rag_enabled=rag_active,
                 rag_hits=rag_hits,
+                **fallback_telemetry,
             )
 
         # 7. Narrative downgrade guard for HIGH/CRITICAL risks
@@ -1169,13 +1379,18 @@ class SocAssistant:
                     tools_used=tools_used,
                     floor=final_risk,
                     injection_detected=injection_detected,
-                    reason="Yüksek/kritik riskli bulgularda çelişkili güvenli model anlatımı engellendi.",
+                    reason=(
+                        "Contradictory reassuring model narrative blocked for HIGH/CRITICAL findings."
+                        if str(lang or "tr").strip().lower().startswith("en")
+                        else "Yüksek/kritik riskli bulgularda çelişkili güvenli model anlatımı engellendi."
+                    ),
                     reason_type="narrative_guard",
                     downgrade_blocked=downgrade_blocked,
                     narrative_downgrade_blocked=True,
                     unverified_refs=unverified_refs,
                     rag_enabled=rag_active,
                     rag_hits=rag_hits,
+                    **fallback_telemetry,
                 )
 
         # 7b. Output render sanitization ("Render = Dış İstek" protection) BEFORE unverified-ref token scrub
@@ -1205,7 +1420,16 @@ class SocAssistant:
         if base_note:
             uncertainty_parts.append(base_note)
         if was_truncated:
-            uncertainty_parts.append(f"Girdi uzunluğu güvenlik sınırı ({MAX_QUESTION_CHARS} karakter) nedeniyle kırpıldı.")
+            uncertainty_parts.append(f"Girdi uzunluğu güvenlik sınırı ({MAX_STAGED_SCAN_CHARS} karakter) nedeniyle kırpıldı.")
+        if staged_digest.applied:
+            if str(lang or "tr").strip().lower().startswith("en"):
+                uncertainty_parts.append(
+                    f"Long/multi-IOC input was condensed via staged summarization ({staged_digest.original_chars} -> {staged_digest.condensed_chars} chars) for local context budget."
+                )
+            else:
+                uncertainty_parts.append(
+                    f"Uzun/çoklu IOC girdi yerel bağlam bütçesi için kademeli özetlendi ve kırpıldı ({staged_digest.original_chars} -> {staged_digest.condensed_chars} karakter)."
+                )
         if injection_detected:
             uncertainty_parts.append("Girdide prompt injection kalıbı tespit edildi; güvenilmeyen talimatlar izole edildi.")
         if downgrade_blocked:
@@ -1244,6 +1468,13 @@ class SocAssistant:
             pii_masked_count=mask_res.total_masked,
             pii_masked_breakdown=dict(mask_res.counts_by_type),
             render_sanitized_count=render_blocked,
+            staged_summarization_used=bool(staged_digest.applied or ctx_compacted),
+            original_input_chars=staged_digest.original_chars,
+            condensed_input_chars=staged_digest.condensed_chars,
+            context_budget_profile=budget.profile_id,
+            ttft_ms=ttft_ms,
+            total_latency_ms=total_latency_ms,
+            schema_repair_retried=repair_retried,
         )
         self._put_cached(cache_key, answer)
         return answer

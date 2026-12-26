@@ -14,6 +14,7 @@ from kalkan_ai.ui.desktop.helpers import (
     format_date_tr,
     format_timestamp_tr,
     localize_analysis_text,
+    localize_incident_source,
     risk_level_label_tr,
 )
 from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeTokens, risk_style_for
@@ -236,39 +237,52 @@ class RiskResultCard(GlassCard):
             f"QProgressBar::chunk {{ background-color: {rstyle.bar}; border-radius: 3px; }}"
         )
 
-        self.category_label.setText(
-            localize_analysis_text(str(res.get("saldiri_kategorisi") or "Güvenlik Analizi"), lang=self._lang)
-        )
+        raw_category = str(res.get("saldiri_kategorisi") or "Güvenlik Analizi")
+        src_localized = localize_incident_source(raw_category, lang=self._lang)
+        self.category_label.setText(localize_analysis_text(src_localized, lang=self._lang))
         method = str(res.get("analiz_yontemi") or "Yerel LM Studio modeli + deterministik ön tarama")
         self.method_label.setText(localize_analysis_text(method, lang=self._lang))
 
         # Allowlist / Spoof bypass banner
+        is_en = self._lang == "en"
         if res.get("beyaz_liste"):
             matched = str(res.get("beyaz_liste_eslesmesi", ""))
             sender = str(res.get("gonderici", ""))
-            sender_note = f" · Gönderici: {sender}" if sender else ""
+            sender_note = (f" · Sender: {sender}" if is_en else f" · Gönderici: {sender}") if sender else ""
             self.banner_frame.setObjectName("riskBanner")
             self.banner_frame.setStyleSheet(
                 f"QFrame#riskBanner {{ background-color: {t.success_bg}; border: 1px solid {t.success_border}; border-radius: 10px; }}"
             )
             self.banner_label.setStyleSheet(f"color: {t.success_fg}; font-size: 12.5px; background: transparent;")
-            self.banner_label.setText(
-                f"Beyaz Liste Eşleşmesi ({matched}{sender_note}): Mesaj otomatik uyarı kuyruğuna düşürülmedi; "
-                "teknik analiz detayları şeffaflık amacıyla aşağıda sunulmuştur."
-            )
+            if is_en:
+                self.banner_label.setText(
+                    f"Allowlist Match ({matched}{sender_note}): Message was not queued as an automatic alert; "
+                    "technical analysis details are provided below for transparency."
+                )
+            else:
+                self.banner_label.setText(
+                    f"Beyaz Liste Eşleşmesi ({matched}{sender_note}): Mesaj otomatik uyarı kuyruğuna düşürülmedi; "
+                    "teknik analiz detayları şeffaflık amacıyla aşağıda sunulmuştur."
+                )
             self.banner_frame.show()
         elif res.get("beyaz_liste_engellendi_gerekce"):
             matched = str(res.get("beyaz_liste_eslesmesi", ""))
-            reason = str(res.get("beyaz_liste_engellendi_gerekce", ""))
+            reason = localize_analysis_text(str(res.get("beyaz_liste_engellendi_gerekce", "")), lang=self._lang)
             self.banner_frame.setObjectName("riskBanner")
             self.banner_frame.setStyleSheet(
                 f"QFrame#riskBanner {{ background-color: {t.danger_bg}; border: 1px solid {t.danger_border}; border-radius: 10px; }}"
             )
             self.banner_label.setStyleSheet(f"color: {t.danger_fg}; font-size: 12.5px; background: transparent;")
-            self.banner_label.setText(
-                f"Beyaz Liste Muafiyeti Engellendi ({matched}): {reason}. "
-                "Sahtecilik veya zararlı ek riski nedeniyle olay kuyruğuna alındı."
-            )
+            if is_en:
+                self.banner_label.setText(
+                    f"Allowlist Exemption Blocked ({matched}): {reason}. "
+                    "Routed to the incident queue due to spoofing or malicious attachment risk."
+                )
+            else:
+                self.banner_label.setText(
+                    f"Beyaz Liste Muafiyeti Engellendi ({matched}): {reason}. "
+                    "Sahtecilik veya zararlı ek riski nedeniyle olay kuyruğuna alındı."
+                )
             self.banner_frame.show()
         else:
             self.banner_frame.hide()

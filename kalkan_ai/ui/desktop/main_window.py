@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kalkan_ai.ai import LocalLMStudioClient, SocAssistant, SocReadOnlyToolbox
+from kalkan_ai.ai import LocalLMStudioClient, LocalModelOrchestrator, SocAssistant, SocReadOnlyToolbox
 from kalkan_ai.ai.llama_server_manager import LlamaServerManager
 from kalkan_ai.core.config import (
     LLM_BACKEND_LLAMA_SERVER,
@@ -59,6 +59,7 @@ from kalkan_ai.email.email_connector import (
 from kalkan_ai.email.message_ingestion import extract_message
 from kalkan_ai.endpoint import EndpointHealthAnalyzer, SystemInventoryCollector, WindowsSecurityCollector
 from kalkan_ai.engines import PhishingEngine, RiskScoringEngine
+from kalkan_ai.engines.fp_calibration import FalsePositiveCalibrator
 from kalkan_ai.incidents import IncidentManager
 from kalkan_ai.intelligence import (
     PROVIDER_HOSTS,
@@ -239,6 +240,7 @@ class KalkanWindow(QMainWindow):
         self.incident_manager = IncidentManager(self.incident_repo, self.analysis_repo)
         self.notification_service = NotificationService()
         self.notification_service.register_listener(self._on_service_notification)
+        self.fp_calibrator = FalsePositiveCalibrator(self.settings_repo)
         self.analysis_service = AnalysisService(
             analysis_repo=self.analysis_repo,
             incident_repo=self.incident_repo,
@@ -250,6 +252,7 @@ class KalkanWindow(QMainWindow):
             llm_client=self.llm_client,
             incident_manager=self.incident_manager,
             notification_service=self.notification_service,
+            fp_calibrator=self.fp_calibrator,
         )
         self.reporting_service = ReportingService(
             analysis_repo=self.analysis_repo,
@@ -304,14 +307,16 @@ class KalkanWindow(QMainWindow):
             if hasattr(self, "endpoint_soc")
             else None,
         )
+        # PAKET 5A & 8C: Opt-in hardware profile, VRAM context budget orchestrator & managed local llama-server
+        self.hardware_profile_service = HardwareProfileService()
+        self.model_orchestrator = LocalModelOrchestrator()
+        self.llama_server_manager = LlamaServerManager(models_dir=self.config.models_dir)
         self.soc_assistant = SocAssistant(
             toolbox=self.soc_toolbox,
             llm_client=self.llm_client,
             rag_index=self.rag_index,
+            orchestrator=self.model_orchestrator,
         )
-        # PAKET 5A: Opt-in hardware profile & managed local llama-server (never auto-downloads or auto-starts)
-        self.hardware_profile_service = HardwareProfileService()
-        self.llama_server_manager = LlamaServerManager(models_dir=self.config.models_dir)
         # PAKET 5C: Live IOC Watchlist & Opt-in Scheduled NVD/KEV Intel Sync (disabled by default)
         self.watchlist_repo = WatchlistRepository(self.db)
         self.watchlist_service = WatchlistService(self.watchlist_repo)
@@ -522,6 +527,7 @@ class KalkanWindow(QMainWindow):
         self.endpoint_page.scan_requested.connect(self.run_endpoint_scan)
         self.endpoint_page.net_hunt_requested.connect(self.endpoint_soc.run_network_hunt)
         self.endpoint_page.event_log_scan_requested.connect(self.endpoint_soc.run_event_log_scan)
+        self.endpoint_page.exposure_hunt_requested.connect(self.endpoint_soc.run_exposure_persistence_hunt)
         self.endpoint_page.event_log_llm_requested.connect(self.endpoint_soc.run_event_log_llm_summary)
 
     def _on_theme_changed(self, tokens: ThemeTokens) -> None:
@@ -640,15 +646,24 @@ class KalkanWindow(QMainWindow):
             )
             self._settings_dialog = dlg
             try:
-                self._settings_dialog.sync_state(hardware_profile=self.hardware_profile_service.detect())
+                hw_prof = self.hardware_profile_service.detect()
+                self.model_orchestrator.set_hardware_profile(hw_prof)
+                self._settings_dialog.sync_state(
+                    hardware_profile=hw_prof,
+                    model_orchestrator=self.model_orchestrator,
+                )
             except Exception:
-                self._settings_dialog.sync_state(hardware_profile="—")
+                self._settings_dialog.sync_state(
+                    hardware_profile="—",
+                    model_orchestrator=self.model_orchestrator,
+                )
         else:
             self._settings_dialog.apply_theme(self.theme_manager.tokens)
             self._settings_dialog.retranslate_ui(self.i18n_controller.i18n)
             hw_prof = None
             try:
                 hw_prof = self.hardware_profile_service.detect()
+                self.model_orchestrator.set_hardware_profile(hw_prof)
             except Exception:
                 hw_prof = "—"
             self._settings_dialog.sync_state(
@@ -663,6 +678,7 @@ class KalkanWindow(QMainWindow):
                 db_path_text=str(self.db_path),
                 rule_engine=self.endpoint_soc.get_rule_engine(),
                 hardware_profile=hw_prof,
+                model_orchestrator=self.model_orchestrator,
             )
         self._settings_dialog.show()
         self._settings_dialog.raise_()
@@ -1330,6 +1346,17 @@ class KalkanWindow(QMainWindow):
                     email_repo=self.email_repo,
                     actor="desktop_user",
                 )
+                # PAKET 8A: Record clamped FP feedback on active DB's calibrator (Demo Mode stays isolated)
+                active_cal = getattr(self.analysis_service, "fp_calibrator", None) or FalsePositiveCalibrator(self.settings_repo)
+                cached_rec = next((r for r in self._alert_records_cache if r.get("id") == inc.id), None)
+                breakdown = ((cached_rec or {}).get("result") or {}).get("risk_breakdown") or []
+                factor_codes = [
+                    str(b.get("code") or "")
+                    for b in breakdown
+                    if isinstance(b, dict) and int(b.get("points", 0) or 0) > 0
+                ]
+                if factor_codes:
+                    active_cal.record_false_positive(factor_codes, actor="desktop_user", incident_id=inc.id)
                 msg = f"Olay yanlış alarm işaretlendi ve '{added}' beyaz listeye eklendi." if added else "Olay yanlış alarm olarak kapatıldı."
             elif dlg.allowlist_entry:
                 _, added = self.email_repo.add_allowlist_entry(dlg.allowlist_entry)
@@ -2167,6 +2194,7 @@ class KalkanWindow(QMainWindow):
                 allow_offline_summary=True,
                 on_token=self._assistant_stream_token.emit,
                 use_rag=use_rag,
+                lang=self.i18n_controller.language,
             )
 
         def done(answer) -> None:
@@ -2192,13 +2220,13 @@ class KalkanWindow(QMainWindow):
                     level="warning",
                 )
             elif fb == "schema_error":
-                self.show_toast("Model JSON/şema hatası · Deterministik yerel özet gösterildi.", level="warning")
+                self.show_toast(self.i18n_controller.tr("assistant.toast_schema_error"), level="warning")
             elif fb == "unverified_references":
-                self.show_toast("Doğrulanamayan referanslar nedeniyle deterministik özete dönüldü.", level="warning")
+                self.show_toast(self.i18n_controller.tr("assistant.toast_unverified_refs"), level="warning")
             elif fb == "narrative_guard":
-                self.show_toast("Yüksek riskli anlatı koruması uygulandı · Deterministik özet gösterildi.", level="warning")
+                self.show_toast(self.i18n_controller.tr("assistant.toast_narrative_guard"), level="warning")
             elif answer.from_cache:
-                self.show_toast("Önbellekten yanıtlandı.", level="info")
+                self.show_toast(self.i18n_controller.tr("assistant.toast_cached"), level="info")
 
         def failed(err: str) -> None:
             self.busy_registry.set_busy("assistant", False)

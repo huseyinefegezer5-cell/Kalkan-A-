@@ -9,8 +9,10 @@ Security invariants:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any, Callable
 
+from kalkan_ai.core.sanitization import strip_bidi_controls
 from kalkan_ai.endpoint.hardware_probe import RawHardwareSnapshot, probe_local_hardware
 
 TIER_LIGHT = "light"
@@ -60,14 +62,27 @@ class HardwareProfile:
         }
 
 
+def _safe_gb(value: Any, *, max_gb: float = 4096.0) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(num):
+        return 0.0
+    return max(0.0, min(max_gb, round(num, 2)))
+
+
 def classify_hardware(snapshot: RawHardwareSnapshot) -> HardwareProfile:
     """Deterministically classify a `RawHardwareSnapshot` into Light, Medium, or Strong tier."""
-    total_ram = max(0.0, round(float(snapshot.total_ram_gb), 2))
-    avail_ram = max(0.0, round(float(snapshot.available_ram_gb), 2))
-    vram = max(0.0, round(float(snapshot.gpu_vram_gb), 2))
-    gpu_name = str(snapshot.gpu_name or "").strip()
-    vendor = str(snapshot.gpu_vendor or "cpu").strip().lower() or "cpu"
-    cores = max(1, int(snapshot.cpu_cores or 1))
+    total_ram = _safe_gb(snapshot.total_ram_gb, max_gb=4096.0)
+    avail_ram = min(total_ram, _safe_gb(snapshot.available_ram_gb, max_gb=4096.0)) if total_ram > 0 else _safe_gb(snapshot.available_ram_gb, max_gb=4096.0)
+    vram = _safe_gb(snapshot.gpu_vram_gb, max_gb=512.0)
+    gpu_name = strip_bidi_controls(str(snapshot.gpu_name or "")).strip()[:80]
+    vendor = strip_bidi_controls(str(snapshot.gpu_vendor or "cpu")).strip().lower()[:24] or "cpu"
+    try:
+        cores = max(1, min(512, int(snapshot.cpu_cores or 1)))
+    except (TypeError, ValueError):
+        cores = 1
 
     if vram >= STRONG_VRAM_MIN_GB:
         tier = TIER_STRONG

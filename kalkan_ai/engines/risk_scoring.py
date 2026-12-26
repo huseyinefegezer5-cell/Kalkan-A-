@@ -123,8 +123,16 @@ class RiskScoringEngine:
             return LegacyStatus.SUPHELI.value
         return LegacyStatus.GUVENLI.value
 
-    def score_factors(self, factors: list[RiskFactor], *, safe_verification_deduction: int = 0) -> dict[str, Any]:
+    def score_factors(
+        self,
+        factors: list[RiskFactor],
+        *,
+        safe_verification_deduction: int = 0,
+        calibration_deduction: int = 0,
+    ) -> dict[str, Any]:
         """Compute bounded 0-100 deterministic score, 5-level risk, legacy label, and Turkish breakdown."""
+        from kalkan_ai.engines.fp_calibration import MAX_TOTAL_CALIBRATION_DEDUCTION
+
         raw_total = sum(f.points for f in factors)
         clamped = max(0, min(100, raw_total))
         applied_factors = list(factors)
@@ -139,6 +147,18 @@ class RiskScoringEngine:
                     category="context",
                 )
             )
+        if calibration_deduction > 0 and clamped > 0:
+            cal_ded = min(clamped, MAX_TOTAL_CALIBRATION_DEDUCTION, int(calibration_deduction))
+            if cal_ded > 0:
+                clamped = max(0, clamped - cal_ded)
+                applied_factors.append(
+                    RiskFactor(
+                        code="fp_feedback_calibration",
+                        description_tr="Yanlış alarm geri bildirim kalibrasyonu (sınırlı risk indirimi)",
+                        points=-cal_ded,
+                        category="calibration",
+                    )
+                )
         risk_level = score_to_risk_level(clamped, thresholds=self.thresholds)
         legacy_label = risk_level_to_legacy_status(risk_level).value
         return {

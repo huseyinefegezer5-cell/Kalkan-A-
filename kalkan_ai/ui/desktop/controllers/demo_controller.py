@@ -29,6 +29,7 @@ from kalkan_ai.database.repositories import (
     ThreatIntelRepository,
 )
 from kalkan_ai.endpoint import EndpointHealthAnalyzer, SystemInventoryCollector, WindowsSecurityCollector
+from kalkan_ai.engines.fp_calibration import FalsePositiveCalibrator
 from kalkan_ai.incidents import IncidentManager
 from kalkan_ai.intelligence import (
     CisaKevClient,
@@ -199,6 +200,7 @@ class DemoModeController(QObject):
         threat_intel_repo = ThreatIntelRepository(demo_db)
 
         incident_manager = IncidentManager(incident_repo, analysis_repo)
+        demo_calibrator = FalsePositiveCalibrator(settings_repo)
         analysis_service = AnalysisService(
             analysis_repo=analysis_repo,
             incident_repo=incident_repo,
@@ -210,6 +212,7 @@ class DemoModeController(QObject):
             llm_client=w.llm_client,
             incident_manager=incident_manager,
             notification_service=w.notification_service,
+            fp_calibrator=demo_calibrator,
         )
         reporting_service = ReportingService(
             analysis_repo=analysis_repo,

@@ -325,6 +325,26 @@ _TR_TO_EN_ANALYSIS_PHRASES: tuple[tuple[str, str], ...] = (
         "Do not open the link or enter payment/credential information. Verify with the organization via a known official channel without using contact details from the message.",
     ),
     (
+        "Olayı inceleyin ve ilgili kaynağı bağımsız doğrulayın.",
+        "Review the incident and independently verify the related source.",
+    ),
+    (
+        "Yanlış alarm geri bildirim kalibrasyonu (sınırlı risk indirimi)",
+        "False-positive feedback calibration (clamped risk reduction)",
+    ),
+    (
+        "Yalnızca metinsel CVE referansı (doğrulanmış sistem etkisi değildir)",
+        "Textual CVE mention only (not confirmed system impact)",
+    ),
+    (
+        "Çok sinyalli doğrulanmış korelasyon",
+        "Multi-signal verified correlation",
+    ),
+    (
+        "Tekil doğrulanmış korelasyon",
+        "Single verified correlation",
+    ),
+    (
         "Yerel kural tabanlı hızlı triyaj; LLM çağrısı yapılmadı",
         "Local rule-based fast triage; no LLM call made",
     ),
@@ -447,6 +467,10 @@ _TR_TO_EN_ANALYSIS_PHRASES: tuple[tuple[str, str], ...] = (
     (
         "Güvenlik Analizi",
         "Security Analysis",
+    ),
+    (
+        "Manuel mesaj",
+        "Manual message",
     ),
 )
 

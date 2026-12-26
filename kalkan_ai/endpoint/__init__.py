@@ -25,6 +25,17 @@ from kalkan_ai.endpoint.event_log_summarizer import (
     parse_event_timestamp,
     summarize_event_log_with_llm,
 )
+from kalkan_ai.endpoint.exposure_persistence_hunter import (
+    ExposurePersistenceHunter,
+    ExposurePersistenceReport,
+    HuntFinding,
+    classify_listen_bind_address,
+    detect_exposed_ai_ports,
+    detect_infostealer_indicators,
+    detect_persistence_findings,
+    read_windows_run_keys_readonly,
+    redact_evidence_preview,
+)
 from kalkan_ai.endpoint.network_process_hunter import (
     NetworkConnectionRow,
     NetworkHuntReport,
@@ -90,6 +101,15 @@ __all__ = [
     "WindowsEventRecord",
     "parse_event_timestamp",
     "summarize_event_log_with_llm",
+    "ExposurePersistenceHunter",
+    "ExposurePersistenceReport",
+    "HuntFinding",
+    "classify_listen_bind_address",
+    "detect_exposed_ai_ports",
+    "detect_infostealer_indicators",
+    "detect_persistence_findings",
+    "read_windows_run_keys_readonly",
+    "redact_evidence_preview",
     "ALLOWED_IMAP_INTERVAL_MINUTES",
     "DEFAULT_IMAP_INTERVAL_MINUTES",
     "DEFAULT_NOTIFICATION_COOLDOWN_SECONDS",

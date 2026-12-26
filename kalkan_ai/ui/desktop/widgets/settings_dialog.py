@@ -610,6 +610,43 @@ class SettingsDialog(QDialog):
         hw_row.addWidget(self.hardware_profile_label, 1)
         pc_l.addLayout(hw_row)
 
+        # PAKET 8C: Concise Local AI Engine Summary (VRAM budget, TTFT/latency, staged summarization)
+        budget_row = QHBoxLayout()
+        budget_row.setSpacing(8)
+        self.ai_budget_title = QLabel()
+        self.ai_budget_title.setTextFormat(Qt.TextFormat.PlainText)
+        budget_row.addWidget(self.ai_budget_title)
+        self.ai_budget_label = QLabel("—")
+        self.ai_budget_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.ai_budget_label.setProperty("role", "caption")
+        self.ai_budget_label.setWordWrap(True)
+        budget_row.addWidget(self.ai_budget_label, 1)
+        pc_l.addLayout(budget_row)
+
+        latency_row = QHBoxLayout()
+        latency_row.setSpacing(8)
+        self.ai_latency_title = QLabel()
+        self.ai_latency_title.setTextFormat(Qt.TextFormat.PlainText)
+        latency_row.addWidget(self.ai_latency_title)
+        self.ai_latency_label = QLabel("—")
+        self.ai_latency_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.ai_latency_label.setProperty("role", "caption")
+        self.ai_latency_label.setWordWrap(True)
+        latency_row.addWidget(self.ai_latency_label, 1)
+        pc_l.addLayout(latency_row)
+
+        staged_row = QHBoxLayout()
+        staged_row.setSpacing(8)
+        self.ai_staged_title = QLabel()
+        self.ai_staged_title.setTextFormat(Qt.TextFormat.PlainText)
+        staged_row.addWidget(self.ai_staged_title)
+        self.ai_staged_label = QLabel("—")
+        self.ai_staged_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.ai_staged_label.setProperty("role", "caption")
+        self.ai_staged_label.setWordWrap(True)
+        staged_row.addWidget(self.ai_staged_label, 1)
+        pc_l.addLayout(staged_row)
+
         lm_row = QHBoxLayout()
         lm_row.setSpacing(8)
         self.privacy_lm_label = QLabel()
@@ -1059,6 +1096,8 @@ class SettingsDialog(QDialog):
         db_path_text: str | None = None,
         rule_engine: CustomRuleEngine | None = None,
         hardware_profile: Any | None = None,
+        model_orchestrator: Any | None = None,
+        ai_engine_summary: dict[str, Any] | None = None,
     ) -> None:
         """Synchronize controls to live controller state without emitting feedback loops."""
         if language is not None:
@@ -1162,6 +1201,13 @@ class SettingsDialog(QDialog):
             self._hardware_profile = hardware_profile
             self._refresh_hardware_profile_label()
 
+        if model_orchestrator is not None:
+            self._model_orchestrator = model_orchestrator
+        if ai_engine_summary is not None:
+            self._ai_engine_summary = dict(ai_engine_summary)
+        if hardware_profile is not None or model_orchestrator is not None or ai_engine_summary is not None:
+            self._refresh_ai_engine_summary()
+
         if rule_engine is not None:
             self._rule_engine = rule_engine
             self._external_rule_engine = True
@@ -1193,6 +1239,56 @@ class SettingsDialog(QDialog):
                 else getattr(prof, "summary_tr", "")
             ).strip()
         self.hardware_profile_label.setText(sanitize_ui_text(text, max_len=240) if text else "—")
+
+    def _refresh_ai_engine_summary(self) -> None:
+        """Render the concise Local AI Engine Summary (VRAM budget, TTFT/latency, staged summarization)."""
+        lang = self._i18n.language
+        orch = getattr(self, "_model_orchestrator", None)
+        summary: dict[str, Any] | None = None
+        if orch is not None and hasattr(orch, "build_engine_summary"):
+            try:
+                summary = orch.build_engine_summary(
+                    backend=self._llm_backend,
+                    endpoint=self._lm_endpoint,
+                    lang=lang,
+                )
+            except Exception:
+                summary = None
+        elif isinstance(getattr(self, "_ai_engine_summary", None), dict):
+            summary = self._ai_engine_summary
+        else:
+            prof = getattr(self, "_hardware_profile", None)
+            if prof is not None and not isinstance(prof, str):
+                from kalkan_ai.ai.model_orchestrator import LocalModelOrchestrator
+
+                summary = LocalModelOrchestrator(hardware_profile=prof).build_engine_summary(
+                    backend=self._llm_backend,
+                    endpoint=self._lm_endpoint,
+                    lang=lang,
+                )
+
+        if not summary:
+            self.ai_budget_label.setText("—")
+            self.ai_latency_label.setText(self._i18n.tr("settings.ai_latency_empty"))
+            self.ai_staged_label.setText(self._i18n.tr("settings.ai_staged_default"))
+            return
+
+        prof_lbl = str(summary.get("profile_label") or "").strip()
+        budget_txt = str(summary.get("budget_summary") or "").strip()
+        combined_budget = f"{prof_lbl} — {budget_txt}" if (prof_lbl and budget_txt) else (budget_txt or prof_lbl or "—")
+        self.ai_budget_label.setText(sanitize_ui_text(combined_budget, max_len=240))
+        self.ai_latency_label.setText(
+            sanitize_ui_text(
+                str(summary.get("latency_summary") or self._i18n.tr("settings.ai_latency_empty")),
+                max_len=240,
+            )
+        )
+        self.ai_staged_label.setText(
+            sanitize_ui_text(
+                str(summary.get("staged_summary") or self._i18n.tr("settings.ai_staged_default")),
+                max_len=240,
+            )
+        )
 
     def _refresh_sentinel_status(self) -> None:
         key_map = {
@@ -1330,7 +1426,11 @@ class SettingsDialog(QDialog):
         self.privacy_section_label.setText(i18n.tr("settings.privacy_section"))
         self.privacy_backend_label.setText(i18n.tr("settings.privacy_backend_label"))
         self.hardware_profile_title.setText(i18n.tr("settings.hardware_profile_label"))
+        self.ai_budget_title.setText(i18n.tr("settings.ai_budget_label"))
+        self.ai_latency_title.setText(i18n.tr("settings.ai_latency_label"))
+        self.ai_staged_title.setText(i18n.tr("settings.ai_staged_label"))
         self._refresh_hardware_profile_label()
+        self._refresh_ai_engine_summary()
         self.privacy_backend_combo.blockSignals(True)
         try:
             lm_idx = self.privacy_backend_combo.findData(LLM_BACKEND_LM_STUDIO)

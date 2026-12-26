@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.endpoint.event_log_summarizer import EventLogLlmSummary, EventLogSummaryReport
+from kalkan_ai.endpoint.exposure_persistence_hunter import ExposurePersistenceReport
 from kalkan_ai.endpoint.network_process_hunter import NetworkHuntReport
 from kalkan_ai.ui.desktop.helpers import (
     elide_text,
@@ -87,6 +88,7 @@ class EndpointPage(QWidget):
     net_hunt_requested = Signal()
     event_log_scan_requested = Signal()
     event_log_llm_requested = Signal(object)  # EventLogSummaryReport
+    exposure_hunt_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -96,8 +98,11 @@ class EndpointPage(QWidget):
         self._last_net_report: NetworkHuntReport | None = None
         self._last_evlog_report: EventLogSummaryReport | None = None
         self._last_evlog_llm: EventLogLlmSummary | None = None
+        self._last_exposure_report: ExposurePersistenceReport | None = None
         self._net_filter: str = "ALL"  # "ALL" | "EXTERNAL" | "MATCHED"
         self._net_filter_buttons: dict[str, QPushButton] = {}
+        self._exposure_filter: str = "ALL"  # "ALL" | "exposed_ai_port" | "infostealer" | "persistence"
+        self._exposure_filter_buttons: dict[str, QPushButton] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -118,6 +123,11 @@ class EndpointPage(QWidget):
         self.evlog_scroll.setWidgetResizable(True)
         self._build_event_log_tab()
         self.workspace_tabs.addTab(self.evlog_tab_root, escape_qt_mnemonic("Son 24 Saat Olay Günlüğü"))
+
+        self.exposure_scroll = QScrollArea()
+        self.exposure_scroll.setWidgetResizable(True)
+        self._build_exposure_hunter_tab()
+        self.workspace_tabs.addTab(self.exposure_scroll, escape_qt_mnemonic("Açık AI Portu & Kalıcılık"))
         outer.addWidget(self.workspace_tabs, 1)
 
         container = QWidget()
@@ -934,6 +944,8 @@ class EndpointPage(QWidget):
         self.workspace_tabs.setTabText(0, escape_qt_mnemonic(i18n.tr("net_hunter.tab_inventory")))
         self.workspace_tabs.setTabText(1, escape_qt_mnemonic(i18n.tr("net_hunter.tab_net_hunter")))
         self.workspace_tabs.setTabText(2, escape_qt_mnemonic(i18n.tr("event_log.tab_title")))
+        self.workspace_tabs.setTabText(3, escape_qt_mnemonic(i18n.tr("exposure_hunter.tab_title")))
+        self._retranslate_exposure_tab(i18n)
         self.net_title_label.setText(i18n.tr("net_hunter.title"))
         self.net_subtitle_label.setText(i18n.tr("net_hunter.subtitle"))
         self.net_hunt_button.setText(escape_qt_mnemonic(i18n.tr("net_hunter.btn_scan")))
@@ -1141,6 +1153,205 @@ class EndpointPage(QWidget):
             self.cve_table.setItem(row, 4, QTableWidgetItem(kev_str))
             self.cve_table.setItem(row, 5, QTableWidgetItem(conf_label))
 
+    # ------------------------------------------------------------------
+    # PAKET 8B: Exposed AI Port, Infostealer & Persistence Hunter Tab
+    # ------------------------------------------------------------------
+    def _build_exposure_hunter_tab(self) -> None:
+        exp_container = QWidget()
+        self.exposure_scroll.setWidget(exp_container)
+        root = QVBoxLayout(exp_container)
+        root.setContentsMargins(24, 12, 24, 24)
+        root.setSpacing(12)
+
+        self.exposure_controls_card = GlassCard(elevated=True)
+        ctl = QVBoxLayout(self.exposure_controls_card)
+        ctl.setContentsMargins(18, 14, 18, 14)
+        ctl.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        hcol = QVBoxLayout()
+        hcol.setSpacing(2)
+        self.exposure_title_label = QLabel("Açık AI Portu, Infostealer ve Kalıcılık Avcısı")
+        self.exposure_title_label.setProperty("role", "page-title")
+        hcol.addWidget(self.exposure_title_label)
+        self.exposure_subtitle_label = QLabel(
+            "Tamamen salt okunur denetim · 0.0.0.0 üzerinde açık Ollama/LM Studio/llama-server portlarını, "
+            "infostealer komut kalıplarını ve şüpheli zamanlanmış görev / Run-RunOnce kayıtlarını tarar."
+        )
+        self.exposure_subtitle_label.setProperty("role", "subtitle")
+        self.exposure_subtitle_label.setWordWrap(True)
+        hcol.addWidget(self.exposure_subtitle_label)
+        head.addLayout(hcol, 1)
+
+        self.exposure_hunt_button = QPushButton("Salt Okunur Avı Başlat")
+        self.exposure_hunt_button.setProperty("variant", "primary")
+        self.exposure_hunt_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.exposure_hunt_button.setIconSize(QSize(15, 15))
+        self.exposure_hunt_button.clicked.connect(self.exposure_hunt_requested.emit)
+        head.addWidget(self.exposure_hunt_button)
+        ctl.addLayout(head)
+
+        pills = QHBoxLayout()
+        pills.setSpacing(6)
+        for fkey, flabel in (
+            ("ALL", "Tümü"),
+            ("exposed_ai_port", "Açık AI Portu"),
+            ("infostealer", "Infostealer"),
+            ("persistence", "Kalıcılık"),
+        ):
+            btn = QPushButton(escape_qt_mnemonic(flabel))
+            btn.setProperty("variant", "pill")
+            btn.setProperty("selected", "true" if fkey == "ALL" else "false")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, k=fkey: self._set_exposure_filter(k))
+            self._exposure_filter_buttons[fkey] = btn
+            pills.addWidget(btn)
+        pills.addStretch(1)
+        ctl.addLayout(pills)
+
+        self.exposure_status_label = QLabel(
+            "Hazır · Salt okunur av başlatıldığında açık AI portları, infostealer belirtileri ve kalıcılık kayıtları arka planda incelenir."
+        )
+        self.exposure_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.exposure_status_label.setProperty("role", "caption")
+        self.exposure_status_label.setWordWrap(True)
+        ctl.addWidget(self.exposure_status_label)
+        root.addWidget(self.exposure_controls_card)
+
+        self.exposure_table_card = GlassCard(elevated=True)
+        tc = QVBoxLayout(self.exposure_table_card)
+        tc.setContentsMargins(16, 14, 16, 14)
+        tc.setSpacing(8)
+        self.exposure_table = KalkanTableWidget(
+            ["Önem", "Kategori", "Hedef", "MITRE", "Bulgu ve Önerilen Aksiyon"],
+            badge_columns=(0,),
+        )
+        self.exposure_table.setMinimumHeight(280)
+        self.exposure_table.setColumnWidth(0, 100)
+        self.exposure_table.setColumnWidth(1, 145)
+        self.exposure_table.setColumnWidth(2, 210)
+        self.exposure_table.setColumnWidth(3, 95)
+        tc.addWidget(self.exposure_table)
+        root.addWidget(self.exposure_table_card, 1)
+
+    def _set_exposure_filter(self, filter_key: str) -> None:
+        self._exposure_filter = filter_key
+        for k, btn in self._exposure_filter_buttons.items():
+            btn.setProperty("selected", "true" if k == filter_key else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self._render_exposure_hunt_report()
+
+    def show_exposure_hunt_report(self, report: ExposurePersistenceReport) -> None:
+        self._last_exposure_report = report
+        self._render_exposure_hunt_report()
+
+    def set_exposure_hunt_error(self, message: str) -> None:
+        self.exposure_status_label.setText(sanitize_ui_text(message, max_len=240))
+
+    def _exposure_category_label(self, category: str) -> str:
+        mapping = {
+            "exposed_ai_port": ("exposure_hunter.cat_ai", "Açık AI Portu"),
+            "infostealer": ("exposure_hunter.cat_stealer", "Infostealer"),
+            "persistence_task": ("exposure_hunter.cat_task", "Zamanlanmış Görev"),
+            "persistence_registry": ("exposure_hunter.cat_registry", "Kayıt Defteri (Run)"),
+        }
+        k, d = mapping.get(category, ("", category))
+        return self._tr(k, d) if k else category
+
+    def _render_exposure_hunt_report(self) -> None:
+        rep = self._last_exposure_report
+        if rep is None:
+            self.exposure_table.setRowCount(0)
+            return
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        is_en = str(lang).lower().startswith("en")
+        ts = format_timestamp_tr(rep.collected_at)
+        if rep.findings:
+            self.exposure_status_label.setText(
+                self._tr(
+                    "exposure_hunter.status_summary",
+                    "Son tarama: {time} · Açık AI Portu: {ai_exposed} (Güvenli localhost: {ai_safe}) · Infostealer: {stealer} · Kalıcılık: {persist}",
+                    time=ts,
+                    ai_exposed=rep.exposed_ai_count,
+                    ai_safe=rep.loopback_ai_count,
+                    stealer=rep.infostealer_count,
+                    persist=rep.persistence_count,
+                )
+            )
+        else:
+            self.exposure_status_label.setText(
+                self._tr(
+                    "exposure_hunter.status_clean",
+                    "Son tarama: {time} · Belirgin açık AI portu, infostealer veya kalıcılık bulgusu tespit edilmedi (Güvenli localhost AI portu: {ai_safe}).",
+                    time=ts,
+                    ai_safe=rep.loopback_ai_count,
+                )
+            )
+
+        filtered = []
+        for f in rep.findings:
+            if self._exposure_filter == "ALL":
+                filtered.append(f)
+            elif self._exposure_filter == "persistence" and f.category.startswith("persistence_"):
+                filtered.append(f)
+            elif f.category == self._exposure_filter:
+                filtered.append(f)
+
+        was_sorting = self.exposure_table.isSortingEnabled()
+        self.exposure_table.blockSignals(True)
+        self.exposure_table.setUpdatesEnabled(False)
+        self.exposure_table.setSortingEnabled(False)
+        try:
+            self.exposure_table.setRowCount(len(filtered))
+            for idx, item in enumerate(filtered):
+                sev_lbl = risk_level_label_tr(item.severity, lang=lang)
+                cat_lbl = self._exposure_category_label(item.category)
+                target_safe = sanitize_ui_text(item.target, max_len=90) or "—"
+                mitre_safe = sanitize_ui_text(item.mitre_technique, max_len=24) or "—"
+                title = item.title_en if is_en else item.title_tr
+                detail = item.detail_en if is_en else item.detail_tr
+                rec = item.recommendation_en if is_en else item.recommendation_tr
+                full_summary = f"{title} — {detail} | {rec}"
+                if item.evidence_preview:
+                    full_summary = f"{full_summary} [{item.evidence_preview}]"
+                sum_safe = sanitize_ui_text(full_summary, max_len=360)
+
+                self.exposure_table.setItem(idx, 0, QTableWidgetItem(sev_lbl))
+                self.exposure_table.setItem(idx, 1, QTableWidgetItem(cat_lbl))
+                t_item = QTableWidgetItem(elide_text(target_safe, 38))
+                t_item.setToolTip(plain_tooltip_text(target_safe))
+                self.exposure_table.setItem(idx, 2, t_item)
+                self.exposure_table.setItem(idx, 3, QTableWidgetItem(mitre_safe))
+                s_item = QTableWidgetItem(elide_text(sum_safe, 110))
+                s_item.setToolTip(plain_tooltip_text(sum_safe))
+                self.exposure_table.setItem(idx, 4, s_item)
+        finally:
+            self.exposure_table.setSortingEnabled(was_sorting)
+            self.exposure_table.setUpdatesEnabled(True)
+            self.exposure_table.blockSignals(False)
+
+    def _retranslate_exposure_tab(self, i18n: I18nManager) -> None:
+        self.exposure_title_label.setText(i18n.tr("exposure_hunter.title"))
+        self.exposure_subtitle_label.setText(i18n.tr("exposure_hunter.subtitle"))
+        self.exposure_hunt_button.setText(escape_qt_mnemonic(i18n.tr("exposure_hunter.btn_scan")))
+        self._exposure_filter_buttons["ALL"].setText(escape_qt_mnemonic(i18n.tr("exposure_hunter.filter_all")))
+        self._exposure_filter_buttons["exposed_ai_port"].setText(escape_qt_mnemonic(i18n.tr("exposure_hunter.filter_ai")))
+        self._exposure_filter_buttons["infostealer"].setText(escape_qt_mnemonic(i18n.tr("exposure_hunter.filter_stealer")))
+        self._exposure_filter_buttons["persistence"].setText(escape_qt_mnemonic(i18n.tr("exposure_hunter.filter_persist")))
+        self.exposure_table.setHorizontalHeaderLabels([
+            i18n.tr("exposure_hunter.col_severity"),
+            i18n.tr("exposure_hunter.col_category"),
+            i18n.tr("exposure_hunter.col_target"),
+            i18n.tr("exposure_hunter.col_mitre"),
+            i18n.tr("exposure_hunter.col_detail"),
+        ])
+        if self._last_exposure_report is None:
+            self.exposure_status_label.setText(i18n.tr("exposure_hunter.status_ready"))
+        else:
+            self._render_exposure_hunt_report()
+
     def apply_theme(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
         self.posture_card.apply_theme(tokens)
@@ -1156,10 +1367,14 @@ class EndpointPage(QWidget):
         self.evlog_llm_card.apply_theme(tokens)
         self.evlog_table_card.apply_theme(tokens)
         self.evlog_table.apply_theme(tokens)
+        self.exposure_controls_card.apply_theme(tokens)
+        self.exposure_table_card.apply_theme(tokens)
+        self.exposure_table.apply_theme(tokens)
         self.scan_button.setIcon(IconRegistry.get("cpu", color="#FFFFFF", size=15))
         self.net_hunt_button.setIcon(IconRegistry.get("radar", color="#FFFFFF", size=15))
         self.evlog_scan_button.setIcon(IconRegistry.get("scroll", color="#FFFFFF", size=15))
         self.evlog_llm_button.setIcon(IconRegistry.get("sparkles", color=tokens.text_primary, size=15))
+        self.exposure_hunt_button.setIcon(IconRegistry.get("shield", color="#FFFFFF", size=15))
 
 
 __all__ = ["EndpointPage"]

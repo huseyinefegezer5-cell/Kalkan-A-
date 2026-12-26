@@ -1618,14 +1618,27 @@ class AlertsPage(QWidget):
             return
 
         count = len(tl.entries)
-        self.timeline_status_label.setText(
-            self._tr(
-                "timeline.status_count",
-                "Çapraz modül zaman çizelgesi: {count} olay ({indicators} ortak gösterge)",
-                count=count,
-                indicators=len(tl.query_indicators),
-            )
+        status_text = self._tr(
+            "timeline.status_count",
+            "Çapraz modül zaman çizelgesi: {count} olay ({indicators} ortak gösterge)",
+            count=count,
+            indicators=len(tl.query_indicators),
         )
+        strength_map = {
+            "HIGH": ("timeline.strength_high", "Çok Sinyalli Doğrulanmış"),
+            "MEDIUM": ("timeline.strength_medium", "Tekil Doğrulanmış"),
+            "LOW_MENTION_ONLY": ("timeline.strength_mention_only", "Yalnızca Metin Referansı"),
+        }
+        if tl.signal_strength in strength_map:
+            s_key, s_def = strength_map[tl.signal_strength]
+            status_text = f"{status_text} · {self._tr(s_key, s_def)}"
+        if tl.excluded_indicators:
+            status_text = f"{status_text} · " + self._tr(
+                "timeline.excluded_note",
+                "{count} yerel adres dışlandı",
+                count=len(tl.excluded_indicators),
+            )
+        self.timeline_status_label.setText(status_text)
         tl_title = self._tr("timeline.tab_title_count", "Zaman Çizelgesi ({count})", count=count)
         self.timeline_title_label.setText(tl_title)
         self.timeline_mode_btn.setText(escape_qt_mnemonic(tl_title))

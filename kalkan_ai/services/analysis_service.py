@@ -33,6 +33,7 @@ from kalkan_ai.database.repositories.incident_repo import IncidentRepository
 from kalkan_ai.database.repositories.ioc_repo import IocRepository
 from kalkan_ai.email.email_analyzer import analyze_email_headers
 from kalkan_ai.engines.attachment_analyzer import DANGEROUS_ATTACHMENT_EXTENSIONS
+from kalkan_ai.engines.fp_calibration import FalsePositiveCalibrator
 from kalkan_ai.engines.ioc_engine import IocCorrelationReport, IocEngine
 from kalkan_ai.engines.phishing_engine import PhishingEngine
 from kalkan_ai.engines.risk_scoring import RiskScoringEngine
@@ -156,6 +157,7 @@ class AnalysisService:
         incident_manager: IncidentManager | None = None,
         notification_service: NotificationService | None = None,
         custom_rule_engine: CustomRuleEngine | None = None,
+        fp_calibrator: FalsePositiveCalibrator | None = None,
     ):
         self.analysis_repo = analysis_repo
         self.incident_repo = incident_repo
@@ -167,6 +169,7 @@ class AnalysisService:
         self.ioc_engine = ioc_engine or self.phishing_engine.ioc_engine
         self.llm_client = llm_client
         self.custom_rule_engine = custom_rule_engine
+        self.fp_calibrator = fp_calibrator
         self.correlation_engine = CorrelationEngine(incident_repo)
         self.incident_manager = incident_manager or IncidentManager(
             incident_repo=incident_repo,
@@ -280,6 +283,29 @@ class AnalysisService:
 
         # 1. Single deterministic prescan pass (outside DB write lock)
         scan = self.phishing_engine.prescan(text)
+
+        # 1b. PAKET 8A: Optional clamped false-positive calibration (never weakens critical factors)
+        if self.fp_calibrator is not None and scan.get("risk_score", 0) > 0:
+            cal_adj = self.fp_calibrator.compute_calibration_deduction(
+                scan.get("risk_breakdown") or [],
+                raw_score=int(scan.get("risk_score", 0)),
+            )
+            if cal_adj.total_deduction > 0:
+                new_score = max(0, int(scan["risk_score"]) - cal_adj.total_deduction)
+                new_level = score_to_risk_level(new_score, thresholds=self.risk_engine.thresholds)
+                scan = dict(scan)
+                scan["risk_score"] = new_score
+                scan["risk_level"] = new_level.value
+                scan["risk_label"] = risk_level_to_legacy_status(new_level).value
+                breakdown = list(scan.get("risk_breakdown") or [])
+                breakdown.append({
+                    "code": "fp_feedback_calibration",
+                    "description_tr": "Yanlış alarm geri bildirim kalibrasyonu (sınırlı risk indirimi)",
+                    "points": -cal_adj.total_deduction,
+                    "category": "calibration",
+                })
+                scan["risk_breakdown"] = breakdown
+                scan["fp_calibration"] = cal_adj.to_dict()
 
         # 2. Fast deterministic triage OR local LLM fusion under central security-floor lock
         if scan["risk_score"] >= RiskScoringEngine.DANGEROUS_THRESHOLD:

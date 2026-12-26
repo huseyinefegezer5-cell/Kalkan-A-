@@ -14,6 +14,13 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from kalkan_ai.core.logging import get_logger
+from kalkan_ai.incidents.correlation_engine import (
+    MAX_CORRELATION_COMPARISONS,
+    MAX_CORRELATION_INDICATORS,
+    classify_cve_link_evidence,
+    compute_signal_strength,
+    is_excluded_correlation_indicator,
+)
 
 _logger = get_logger("kalkan_ai.services.timeline_correlator")
 
@@ -38,6 +45,7 @@ class TimelineEntry:
     matched_indicators: tuple[str, ...]
     record_id: str
     correlation_reason: str
+    evidence_tier: str = "verified"  # "verified" | "text_mention"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +58,7 @@ class TimelineEntry:
             "matched_indicators": list(self.matched_indicators),
             "record_id": self.record_id,
             "correlation_reason": self.correlation_reason,
+            "evidence_tier": self.evidence_tier,
         }
 
 
@@ -62,6 +71,8 @@ class CorrelatedTimeline:
     entries: tuple[TimelineEntry, ...]
     truncated: bool = False
     total_matched: int = 0
+    signal_strength: str = "NONE"  # "NONE" | "LOW_MENTION_ONLY" | "MEDIUM" | "HIGH"
+    excluded_indicators: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -70,6 +81,8 @@ class CorrelatedTimeline:
             "entries": [e.to_dict() for e in self.entries],
             "truncated": self.truncated,
             "total_matched": self.total_matched,
+            "signal_strength": self.signal_strength,
+            "excluded_indicators": list(self.excluded_indicators),
         }
 
 
@@ -176,13 +189,23 @@ class TimelineCorrelator:
             return CorrelatedTimeline(anchor_incident_id=inc_id, query_indicators=(), entries=())
 
         seed_indicators: list[str] = []
+        excluded_indicators: list[str] = []
+        mention_only_indicators: set[str] = set()
         indicator_ids: list[int] = []
 
-        # Collect linked IOCs from anchor incident
+        # Collect linked IOCs from anchor incident (skip REJECTED and loopback/localhost)
         try:
             for link in self.incident_repo.list_indicator_links_detailed(inc_id, limit=100):
+                if str(link.get("approval_status") or "").strip().upper() == "REJECTED":
+                    continue
                 val = _norm_indicator(link.get("value_norm") or link.get("indicator_value") or "")
-                if val and val not in seed_indicators:
+                if not val:
+                    continue
+                if is_excluded_correlation_indicator(val):
+                    if val not in excluded_indicators:
+                        excluded_indicators.append(val)
+                    continue
+                if val not in seed_indicators and len(seed_indicators) < MAX_CORRELATION_INDICATORS:
                     seed_indicators.append(val)
                 ind_id = link.get("indicator_id")
                 if isinstance(ind_id, int) and ind_id > 0:
@@ -190,25 +213,45 @@ class TimelineCorrelator:
         except Exception as exc:
             _logger.warning("Korelasyon IOC bağlantıları okunamadı (%s): %s", inc_id, type(exc).__name__)
 
-        # Collect linked CVEs from anchor incident
+        # Collect linked CVEs from anchor incident (track CVE_TEXT_MENTION separately from verified evidence)
         try:
             for cl in self.incident_repo.list_cve_links_detailed(inc_id, limit=100):
+                tier = classify_cve_link_evidence(cl)
+                if tier == "rejected":
+                    continue
                 cve_id = _norm_indicator(cl.get("cve_id") or "")
-                if cve_id and cve_id not in seed_indicators:
+                if cve_id and cve_id not in seed_indicators and len(seed_indicators) < MAX_CORRELATION_INDICATORS:
                     seed_indicators.append(cve_id)
+                    if tier == "text_mention":
+                        mention_only_indicators.add(cve_id)
+                elif cve_id and tier == "verified":
+                    mention_only_indicators.discard(cve_id)
         except Exception as exc:
             _logger.warning("Korelasyon CVE bağlantıları okunamadı (%s): %s", inc_id, type(exc).__name__)
 
-        # Extract any inline CVEs/IPs/hashes from anchor summary
+        # Extract any inline CVEs/IPs/hashes from anchor summary (excluding loopback/localhost)
         anchor_text = f"{getattr(anchor, 'summary', '')} {getattr(anchor, 'source', '')}"
         for rx in (_CVE_RE, _IPV4_RE, _SHA256_RE):
             for m in rx.findall(anchor_text):
                 norm = _norm_indicator(m)
-                if norm and norm not in seed_indicators:
+                if not norm:
+                    continue
+                if is_excluded_correlation_indicator(norm):
+                    if norm not in excluded_indicators:
+                        excluded_indicators.append(norm)
+                    continue
+                if norm not in seed_indicators and len(seed_indicators) < MAX_CORRELATION_INDICATORS:
                     seed_indicators.append(norm)
+                    if rx is _CVE_RE:
+                        mention_only_indicators.add(norm)
 
         if not seed_indicators:
-            return CorrelatedTimeline(anchor_incident_id=inc_id, query_indicators=(), entries=())
+            return CorrelatedTimeline(
+                anchor_incident_id=inc_id,
+                query_indicators=(),
+                entries=(),
+                excluded_indicators=tuple(excluded_indicators),
+            )
 
         anchor_entry = TimelineEntry(
             timestamp=str(getattr(anchor, "created_at", "") or ""),
@@ -229,6 +272,8 @@ class TimelineCorrelator:
             seed_indicator_ids=indicator_ids,
             extra_events=extra_events,
             max_entries=max_entries,
+            mention_only_indicators=mention_only_indicators,
+            pre_excluded_indicators=excluded_indicators,
         )
 
     def correlate_indicators(
@@ -240,13 +285,27 @@ class TimelineCorrelator:
         seed_indicator_ids: Iterable[int] = (),
         extra_events: Iterable[dict[str, Any]] | None = None,
         max_entries: int = MAX_TIMELINE_ENTRIES,
+        mention_only_indicators: set[str] | frozenset[str] = frozenset(),
+        pre_excluded_indicators: Iterable[str] = (),
     ) -> CorrelatedTimeline:
-        """Correlate all local DB records matching any indicator in `indicators`."""
+        """Correlate all local DB records matching any indicator in `indicators` with O(N^2) bounds."""
         cap = max(1, min(MAX_TIMELINE_ENTRIES, int(max_entries)))
         norm_indicators: list[str] = []
+        excluded_indicators: list[str] = list(dict.fromkeys(str(x) for x in pre_excluded_indicators if x))
+        budget_truncated = False
+
         for raw in indicators:
             norm = _norm_indicator(raw)
-            if norm and norm not in norm_indicators:
+            if not norm:
+                continue
+            if is_excluded_correlation_indicator(norm):
+                if norm not in excluded_indicators:
+                    excluded_indicators.append(norm)
+                continue
+            if norm not in norm_indicators:
+                if len(norm_indicators) >= MAX_CORRELATION_INDICATORS:
+                    budget_truncated = True
+                    break
                 norm_indicators.append(norm)
 
         if not norm_indicators:
@@ -254,9 +313,26 @@ class TimelineCorrelator:
                 anchor_incident_id=anchor_incident_id,
                 query_indicators=(),
                 entries=(),
+                truncated=budget_truncated,
+                excluded_indicators=tuple(excluded_indicators),
             )
 
         collected: list[TimelineEntry] = []
+        comparisons_used = 0
+        mention_set = {_norm_indicator(m) for m in mention_only_indicators if m}
+
+        def _bounded_match(haystack: str) -> list[str]:
+            nonlocal comparisons_used, budget_truncated
+            if comparisons_used >= MAX_CORRELATION_COMPARISONS:
+                budget_truncated = True
+                return []
+            comparisons_used += len(norm_indicators)
+            return _find_matching_indicators(haystack, norm_indicators)
+
+        def _tier_for_hits(hits: list[str]) -> str:
+            if hits and all(h in mention_set for h in hits):
+                return "text_mention"
+            return "verified"
 
         # 1. Correlated Incidents
         if self.incident_repo is not None:
@@ -283,8 +359,14 @@ class TimelineCorrelator:
                         hay_parts.append(str(cl.get("cve_id") or ""))
                 except Exception as exc:
                     _logger.warning("İlişkili olay CVE okuma hatası (%s): %s", rid, type(exc).__name__)
-                hits = _find_matching_indicators(" ".join(hay_parts), norm_indicators)
+                hits = _bounded_match(" ".join(hay_parts))
                 if hits:
+                    tier = _tier_for_hits(hits)
+                    reason_prefix = (
+                        "Yalnızca metinsel CVE referansı (doğrulanmış sistem etkisi değildir)"
+                        if tier == "text_mention"
+                        else "Ortak gösterge"
+                    )
                     collected.append(
                         TimelineEntry(
                             timestamp=str(getattr(inc, "created_at", "") or ""),
@@ -295,7 +377,8 @@ class TimelineCorrelator:
                             summary=str(getattr(inc, "summary", "") or getattr(inc, "source", ""))[:240],
                             matched_indicators=tuple(hits),
                             record_id=rid,
-                            correlation_reason=f"Ortak gösterge: {', '.join(hits[:3])}",
+                            correlation_reason=f"{reason_prefix}: {', '.join(hits[:3])}",
+                            evidence_tier=tier,
                         )
                     )
 
@@ -309,6 +392,10 @@ class TimelineCorrelator:
                     obs_list = []
                 for obs in obs_list:
                     val = _norm_indicator(obs.get("value_norm") or obs.get("raw_value") or "")
+                    if val and is_excluded_correlation_indicator(val):
+                        if val not in excluded_indicators:
+                            excluded_indicators.append(val)
+                        continue
                     hits = [val] if val else norm_indicators[:1]
                     obs_id = str(obs.get("id") or obs.get("analysis_id") or f"ioc-{ind_id}")
                     collected.append(
@@ -356,7 +443,7 @@ class TimelineCorrelator:
                     details_str = json.dumps(raw_details, ensure_ascii=False)
                 else:
                     details_str = str(raw_details)
-                hits = _find_matching_indicators(f"{summary_txt} {details_str}", norm_indicators)
+                hits = _bounded_match(f"{summary_txt} {details_str}")
                 if hits:
                     src_mod = _classify_analysis_module(mod_name)
                     collected.append(
@@ -370,6 +457,7 @@ class TimelineCorrelator:
                             matched_indicators=tuple(hits),
                             record_id=rid or f"ana-{len(collected)}",
                             correlation_reason=f"Analiz eşleşmesi: {', '.join(hits[:3])}",
+                            evidence_tier=_tier_for_hits(hits),
                         )
                     )
 
@@ -384,7 +472,7 @@ class TimelineCorrelator:
                 item_ver = str(getattr(item, "version", "") or "")
                 item_cat = str(getattr(item, "category", "") or "endpoint")
                 item_meta = str(getattr(item, "metadata_json", "") or "")
-                hits = _find_matching_indicators(f"{item_name} {item_ver} {item_meta}", norm_indicators)
+                hits = _bounded_match(f"{item_name} {item_ver} {item_meta}")
                 if hits:
                     collected.append(
                         TimelineEntry(
@@ -397,18 +485,22 @@ class TimelineCorrelator:
                             matched_indicators=tuple(hits),
                             record_id=f"inv-{getattr(item, 'id', idx)}",
                             correlation_reason=f"Endpoint eşleşmesi: {', '.join(hits[:3])}",
+                            evidence_tier=_tier_for_hits(hits),
                         )
                     )
 
-        # 5. Optional Event Log / Runtime telemetry entries
+        # 5. Optional Event Log / Runtime telemetry entries (hard-bounded to prevent O(N^2) DoS)
         if extra_events is not None:
             for idx, ev in enumerate(extra_events):
+                if idx >= MAX_SCAN_RECORDS:
+                    budget_truncated = True
+                    break
                 ev_dict = ev.to_dict() if hasattr(ev, "to_dict") else (dict(ev) if isinstance(ev, dict) else {})
                 hay = " ".join(
                     str(ev_dict.get(k) or "")
                     for k in ("message_preview", "decoded_preview", "risk_reason", "provider", "summary", "title")
                 )
-                hits = _find_matching_indicators(hay, norm_indicators)
+                hits = _bounded_match(hay)
                 if hits:
                     ch = str(ev_dict.get("channel") or "EventLog")
                     eid = ev_dict.get("event_id") or ""
@@ -423,6 +515,7 @@ class TimelineCorrelator:
                             matched_indicators=tuple(hits),
                             record_id=str(ev_dict.get("record_id") or f"ev-{ch}-{eid}-{idx}"),
                             correlation_reason=f"Olay günlüğü eşleşmesi: {', '.join(hits[:3])}",
+                            evidence_tier=_tier_for_hits(hits),
                         )
                     )
 
@@ -432,8 +525,10 @@ class TimelineCorrelator:
                 anchor_incident_id=anchor_incident_id,
                 query_indicators=tuple(norm_indicators),
                 entries=(),
-                truncated=False,
+                truncated=budget_truncated,
                 total_matched=0,
+                signal_strength="NONE",
+                excluded_indicators=tuple(excluded_indicators),
             )
 
         if anchor_entry is not None:
@@ -448,6 +543,7 @@ class TimelineCorrelator:
                 dedup_map[key] = entry
             else:
                 merged_inds = tuple(dict.fromkeys((*existing.matched_indicators, *entry.matched_indicators)))
+                merged_tier = "verified" if "verified" in (existing.evidence_tier, entry.evidence_tier) else "text_mention"
                 dedup_map[key] = TimelineEntry(
                     timestamp=existing.timestamp,
                     source_module=existing.source_module,
@@ -458,6 +554,7 @@ class TimelineCorrelator:
                     matched_indicators=merged_inds,
                     record_id=existing.record_id,
                     correlation_reason=existing.correlation_reason,
+                    evidence_tier=merged_tier,
                 )
 
         # Chronological sort: oldest -> newest
@@ -466,8 +563,20 @@ class TimelineCorrelator:
             key=lambda e: (e.timestamp or "9999-99-99", e.source_module, e.record_id),
         )
         total_matched = len(sorted_entries)
-        truncated = total_matched > cap
+        truncated = budget_truncated or (total_matched > cap)
         final_entries = tuple(sorted_entries[:cap])
+
+        non_anchor = [e for e in final_entries if e.event_type != "anchor_incident"]
+        verified_inds = {
+            ind for e in non_anchor if e.evidence_tier == "verified" for ind in e.matched_indicators
+        }
+        mention_inds = {
+            ind for e in non_anchor if e.evidence_tier == "text_mention" for ind in e.matched_indicators
+        } - verified_inds
+        strength = compute_signal_strength(
+            verified_signal_count=len(verified_inds),
+            mention_only_count=len(mention_inds),
+        )
 
         return CorrelatedTimeline(
             anchor_incident_id=anchor_incident_id,
@@ -475,6 +584,8 @@ class TimelineCorrelator:
             entries=final_entries,
             truncated=truncated,
             total_matched=total_matched,
+            signal_strength=strength,
+            excluded_indicators=tuple(excluded_indicators),
         )
 
     @staticmethod
@@ -490,50 +601,79 @@ class TimelineCorrelator:
         inc_id = str(incident.get("id") or "")
         cap = max(1, min(MAX_TIMELINE_ENTRIES, int(max_entries)))
         indicators: list[str] = []
+        excluded: list[str] = []
         entries: list[TimelineEntry] = []
+        verified_inds: set[str] = set()
+        mention_inds: set[str] = set()
 
-        for lk in ioc_links or []:
+        for lk in (ioc_links or [])[:MAX_CORRELATION_INDICATORS]:
+            if str(lk.get("approval_status") or "").strip().upper() == "REJECTED":
+                continue
             val = _norm_indicator(lk.get("value_norm") or lk.get("indicator_value") or "")
-            if val and val not in indicators:
+            if not val:
+                continue
+            if is_excluded_correlation_indicator(val):
+                if val not in excluded:
+                    excluded.append(val)
+                continue
+            if val not in indicators:
                 indicators.append(val)
-            if val:
-                entries.append(
-                    TimelineEntry(
-                        timestamp=str(lk.get("linked_at") or lk.get("created_at") or incident.get("created_at") or ""),
-                        source_module="ioc",
-                        event_type="ioc_evidence",
-                        severity=_normalize_severity(incident.get("severity") or "MEDIUM"),
-                        title=f"IOC ({str(lk.get('ioc_type') or 'ioc').upper()})",
-                        summary=str(lk.get("evidence_summary") or val)[:240],
-                        matched_indicators=(val,),
-                        record_id=f"ioc-{lk.get('indicator_id', val)}",
-                        correlation_reason=str(lk.get("relation") or "IOC kanıtı"),
-                    )
+            verified_inds.add(val)
+            entries.append(
+                TimelineEntry(
+                    timestamp=str(lk.get("linked_at") or lk.get("created_at") or incident.get("created_at") or ""),
+                    source_module="ioc",
+                    event_type="ioc_evidence",
+                    severity=_normalize_severity(incident.get("severity") or "MEDIUM"),
+                    title=f"IOC ({str(lk.get('ioc_type') or 'ioc').upper()})",
+                    summary=str(lk.get("evidence_summary") or val)[:240],
+                    matched_indicators=(val,),
+                    record_id=f"ioc-{lk.get('indicator_id', val)}",
+                    correlation_reason=str(lk.get("relation") or "IOC kanıtı"),
+                    evidence_tier="verified",
                 )
+            )
 
-        for cl in cve_links or []:
+        for cl in (cve_links or [])[:MAX_CORRELATION_INDICATORS]:
+            tier = classify_cve_link_evidence(cl)
+            if tier == "rejected":
+                continue
             cve_id = _norm_indicator(cl.get("cve_id") or "")
             if cve_id and cve_id not in indicators:
                 indicators.append(cve_id)
             if cve_id:
+                if tier == "verified":
+                    verified_inds.add(cve_id)
+                else:
+                    mention_inds.add(cve_id)
                 entries.append(
                     TimelineEntry(
                         timestamp=str(cl.get("linked_at") or cl.get("created_at") or incident.get("created_at") or ""),
                         source_module="cve",
-                        event_type="cve_evidence",
-                        severity="HIGH" if cl.get("kev_listed") else "MEDIUM",
+                        event_type="cve_evidence" if tier == "verified" else "cve_text_mention",
+                        severity="HIGH" if (tier == "verified" and cl.get("kev_listed")) else "MEDIUM",
                         title=cve_id,
                         summary=str(cl.get("evidence_summary") or cve_id)[:240],
                         matched_indicators=(cve_id,),
                         record_id=f"cve-{cve_id}",
-                        correlation_reason=str(cl.get("relation") or "CVE kanıtı"),
+                        correlation_reason=(
+                            str(cl.get("relation") or "CVE kanıtı")
+                            if tier == "verified"
+                            else "Yalnızca metinsel CVE referansı (doğrulanmış sistem etkisi değildir)"
+                        ),
+                        evidence_tier=tier,
                     )
                 )
 
         if not entries:
-            return CorrelatedTimeline(anchor_incident_id=inc_id, query_indicators=(), entries=())
+            return CorrelatedTimeline(
+                anchor_incident_id=inc_id,
+                query_indicators=(),
+                entries=(),
+                excluded_indicators=tuple(excluded),
+            )
 
-        for idx, au in enumerate(audit_logs or []):
+        for idx, au in enumerate((audit_logs or [])[:MAX_TIMELINE_ENTRIES]):
             entries.append(
                 TimelineEntry(
                     timestamp=str(au.get("created_at") or ""),
@@ -563,12 +703,18 @@ class TimelineCorrelator:
         )
 
         sorted_entries = sorted(entries, key=lambda e: (e.timestamp or "9999-99-99", e.source_module, e.record_id))
+        strength = compute_signal_strength(
+            verified_signal_count=len(verified_inds),
+            mention_only_count=len(mention_inds - verified_inds),
+        )
         return CorrelatedTimeline(
             anchor_incident_id=inc_id,
             query_indicators=tuple(indicators),
             entries=tuple(sorted_entries[:cap]),
             truncated=len(sorted_entries) > cap,
             total_matched=len(sorted_entries),
+            signal_strength=strength,
+            excluded_indicators=tuple(excluded),
         )
 
 

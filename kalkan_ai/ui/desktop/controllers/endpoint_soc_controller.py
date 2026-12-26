@@ -15,6 +15,10 @@ from kalkan_ai.endpoint.event_log_summarizer import (
     WindowsEventLogSummarizer,
     summarize_event_log_with_llm,
 )
+from kalkan_ai.endpoint.exposure_persistence_hunter import (
+    ExposurePersistenceHunter,
+    ExposurePersistenceReport,
+)
 from kalkan_ai.endpoint.network_process_hunter import NetworkHuntReport, NetworkProcessHunter
 from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine
 from kalkan_ai.ui.desktop.helpers import sanitize_ui_text
@@ -40,6 +44,8 @@ class EndpointSocController(QObject):
     event_log_failed = Signal(str)
     event_log_llm_completed = Signal(object)  # EventLogLlmSummary
     event_log_llm_failed = Signal(str)
+    exposure_hunt_completed = Signal(object)  # ExposurePersistenceReport
+    exposure_hunt_failed = Signal(str)
 
     def __init__(
         self,
@@ -47,6 +53,7 @@ class EndpointSocController(QObject):
         *,
         hunter_factory: Callable[..., NetworkProcessHunter] | None = None,
         event_log_summarizer_factory: Callable[[], WindowsEventLogSummarizer] | None = None,
+        exposure_hunter_factory: Callable[[], ExposurePersistenceHunter] | None = None,
         parent: QObject | None = None,
     ):
         super().__init__(parent)
@@ -55,9 +62,11 @@ class EndpointSocController(QObject):
         self._threat_intel_repo: ThreatIntelRepository | None = getattr(window, "threat_intel_repo", None)
         self._hunter_factory = hunter_factory
         self._event_log_summarizer_factory = event_log_summarizer_factory
+        self._exposure_hunter_factory = exposure_hunter_factory
         self._hunt_generation = 0
         self._event_log_generation = 0
         self._event_log_llm_generation = 0
+        self._exposure_hunt_generation = 0
         self._demo_mode: bool = False
         self._demo_rule_engine: CustomRuleEngine | None = None
         self._live_rule_engine: CustomRuleEngine | None = None
@@ -275,6 +284,61 @@ class EndpointSocController(QObject):
             return False
         return True
 
+    def run_exposure_persistence_hunt(self) -> bool:
+        """Execute strictly read-only exposed AI port, infostealer & persistence hunt on a background QThread."""
+        busy_reg = getattr(self._window, "busy_registry", None)
+        if busy_reg is not None and busy_reg.is_busy("exposure_hunter"):
+            return False
+
+        self._exposure_hunt_generation += 1
+        req_gen = self._exposure_hunt_generation
+        busy_msg = self._tr(
+            "exposure_hunter.busy_running",
+            "Açık AI portları, infostealer ve kalıcılık kayıtları salt okunur taranıyor…",
+        )
+        if busy_reg is not None:
+            busy_reg.set_busy("exposure_hunter", True, busy_msg)
+
+        factory = self._exposure_hunter_factory
+
+        def worker_task() -> ExposurePersistenceReport:
+            hunter = factory() if factory is not None else ExposurePersistenceHunter()
+            return hunter.hunt()
+
+        def done(report: ExposurePersistenceReport) -> None:
+            if not _qt_is_valid(self):
+                return
+            if busy_reg is not None:
+                busy_reg.set_busy("exposure_hunter", False)
+            if req_gen != self._exposure_hunt_generation:
+                return
+            ep = getattr(self._window, "endpoint_page", None)
+            if ep is not None and hasattr(ep, "show_exposure_hunt_report"):
+                ep.show_exposure_hunt_report(report)
+            self.exposure_hunt_completed.emit(report)
+
+        def failed(err: str) -> None:
+            if not _qt_is_valid(self):
+                return
+            if busy_reg is not None:
+                busy_reg.set_busy("exposure_hunter", False)
+            if req_gen != self._exposure_hunt_generation:
+                return
+            safe_err = sanitize_ui_text(str(err), max_len=200)
+            ep = getattr(self._window, "endpoint_page", None)
+            if ep is not None and hasattr(ep, "set_exposure_hunt_error"):
+                ep.set_exposure_hunt_error(safe_err)
+            if hasattr(self._window, "show_toast"):
+                self._window.show_toast(safe_err, level="warning")
+            self.exposure_hunt_failed.emit(safe_err)
+
+        runner = getattr(self._window, "async_runner", None)
+        if runner is None or runner.run(worker_task, done, failed) is None:
+            if busy_reg is not None:
+                busy_reg.set_busy("exposure_hunter", False)
+            return False
+        return True
+
     def disconnect_all(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -285,6 +349,8 @@ class EndpointSocController(QObject):
                 self.event_log_failed,
                 self.event_log_llm_completed,
                 self.event_log_llm_failed,
+                self.exposure_hunt_completed,
+                self.exposure_hunt_failed,
             ):
                 try:
                     sig.disconnect()

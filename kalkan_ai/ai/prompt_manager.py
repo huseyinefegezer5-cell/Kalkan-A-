@@ -93,8 +93,11 @@ def build_soc_assistant_prompt(
     lang: str = "tr",
 ) -> str:
     """Build isolated SOC Q&A prompt using strictly bounded, read-only local DB context and optional FTS5 RAG."""
-    isolated_question = escape_untrusted_tags((question or "")[:2_000])
-    serialized_context = json.dumps(grounded_context, ensure_ascii=False)[:max_context_chars]
+    from kalkan_ai.ai.staged_summarizer import compact_grounded_context
+
+    isolated_question = escape_untrusted_tags((question or "")[:2_400])
+    compacted_ctx, _was_compacted = compact_grounded_context(grounded_context, max_chars=max_context_chars)
+    serialized_context = json.dumps(compacted_ctx, ensure_ascii=False)[:max_context_chars]
     isolated_context = escape_untrusted_tags(serialized_context)
     lang_directive = (
         "Language requirement: Respond strictly in English for yanit, onerilen_adimlar, and belirsizlik_notu.\n"

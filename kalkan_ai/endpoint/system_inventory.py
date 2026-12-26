@@ -109,6 +109,19 @@ ALLOWED_READONLY_PS_COMMANDS: dict[str, str] = {
         "ProcessId,Name,ExecutablePath,ParentProcessId "
         "| ConvertTo-Json -Compress"
     ),
+    "process_command_lines": (
+        "Get-CimInstance Win32_Process | Select-Object -First 250 "
+        "ProcessId,Name,ExecutablePath,ParentProcessId,"
+        "@{Name='CommandLine';Expression={if($_.CommandLine){$_.CommandLine.Substring(0,[Math]::Min($_.CommandLine.Length,512))}else{''}}} "
+        "| ConvertTo-Json -Compress"
+    ),
+    "scheduled_tasks_readonly": (
+        "Get-ScheduledTask | Select-Object -First 200 "
+        "TaskName,TaskPath,@{Name='State';Expression={$_.State.ToString()}},"
+        "@{Name='Execute';Expression={($_.Actions | ForEach-Object {$_.Execute}) -join '; '}},"
+        "@{Name='Arguments';Expression={($_.Actions | ForEach-Object {$_.Arguments}) -join '; '}} "
+        "| ConvertTo-Json -Compress"
+    ),
     "eventlog_system_24h": (
         "Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddHours(-24); Id=7045,7040,104} "
         "-MaxEvents 100 | Select-Object @{Name='TimeCreated';Expression={$_.TimeCreated.ToUniversalTime().ToString('o')}},"

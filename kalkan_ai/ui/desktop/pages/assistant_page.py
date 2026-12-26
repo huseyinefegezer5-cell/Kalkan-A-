@@ -372,14 +372,34 @@ class AssistantPage(QWidget):
         else:
             mode_str = self._tr("assistant.mode_offline", "Çevrimdışı Deterministik Özet")
         tools = ", ".join(a.get("tools_used") or [])
-        self.meta_label.setText(
-            self._tr(
-                "assistant.meta_tools",
-                "{mode} · Kullanılan salt okunur araçlar: {tools}",
-                mode=mode_str,
-                tools=tools or "—",
-            )
+        meta_text = self._tr(
+            "assistant.meta_tools",
+            "{mode} · Kullanılan salt okunur araçlar: {tools}",
+            mode=mode_str,
+            tools=tools or "—",
         )
+        perf_parts: list[str] = []
+        if a.get("ttft_ms") is not None:
+            try:
+                perf_parts.append(self._tr("assistant.meta_ttft", "TTFT {ms} ms", ms=int(round(float(a["ttft_ms"])))))
+            except (TypeError, ValueError):
+                pass
+        if float(a.get("total_latency_ms") or 0.0) > 0.0:
+            try:
+                perf_parts.append(
+                    self._tr(
+                        "assistant.meta_total_ms",
+                        "Toplam {ms} ms",
+                        ms=int(round(float(a["total_latency_ms"]))),
+                    )
+                )
+            except (TypeError, ValueError):
+                pass
+        if a.get("staged_summarization_used"):
+            perf_parts.append(self._tr("assistant.meta_staged_badge", "Kademeli Özet"))
+        if perf_parts:
+            meta_text = f"{meta_text} · {' · '.join(perf_parts)}"
+        self.meta_label.setText(meta_text)
 
         warnings: list[str] = []
         if a.get("llm_offline"):
