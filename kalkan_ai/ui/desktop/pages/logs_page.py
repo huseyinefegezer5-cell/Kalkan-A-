@@ -27,6 +27,7 @@ from kalkan_ai.ui.desktop.theme.tokens import LIGHT_TOKENS, ThemeTokens
 from kalkan_ai.ui.desktop.widgets.data_table import KalkanTableWidget
 from kalkan_ai.ui.desktop.widgets.glass_surface import GlassCard
 from kalkan_ai.ui.desktop.widgets.risk_card import RiskResultCard
+from kalkan_ai.ui.desktop.widgets.soc_metrics_card import SocMetricsSummaryCard
 
 
 class SocLogsPage(QWidget):
@@ -116,10 +117,15 @@ class SocLogsPage(QWidget):
             empty_title="Detayları görüntülemek için listeden bir analiz kaydı seçin.",
             empty_placeholder="Bir analiz kaydı seçildiğinde teknik detaylar, taktikler ve risk kırılımı burada görünür.",
         )
+        self.detail_card.setMinimumHeight(220)
         self.splitter.addWidget(self.detail_card)
-        self.splitter.setStretchFactor(0, 6)
-        self.splitter.setStretchFactor(1, 4)
+        self.splitter.setStretchFactor(0, 5)
+        self.splitter.setStretchFactor(1, 5)
         root.addWidget(self.splitter, 1)
+
+        # PAKET 5D: Compact read-only SOC Metrics KPI summary card
+        self.metrics_card = SocMetricsSummaryCard(self)
+        root.addWidget(self.metrics_card)
 
         self.location_label = QLabel(f"Yerel SQLite veritabanı: {db_path_text}")
         self.location_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -137,6 +143,9 @@ class SocLogsPage(QWidget):
         self.location_label.setText(
             self._tr("logs.db_location", "Yerel SQLite veritabanı: {path}", path=db_path_text)
         )
+
+    def set_metrics(self, snapshot) -> None:
+        self.metrics_card.set_snapshot(snapshot)
 
     def set_logs(self, logs: list[dict[str, Any]]) -> None:
         self._logs = list(logs)
@@ -216,6 +225,7 @@ class SocLogsPage(QWidget):
             action_title=i18n.tr("risk_card.action_title"),
         )
         self.set_db_path_text(self._db_path_text)
+        self.metrics_card.retranslate_ui(i18n)
         self._render_table()
 
     def _on_row_clicked(self, row: int, _col: int) -> None:
@@ -236,6 +246,7 @@ class SocLogsPage(QWidget):
         self.table_card.apply_theme(tokens)
         self.table.apply_theme(tokens)
         self.detail_card.apply_theme(tokens)
+        self.metrics_card.apply_theme(tokens)
         self.csv_btn.setIcon(IconRegistry.get("download", color=tokens.text_secondary, size=15))
         self.json_btn.setIcon(IconRegistry.get("download", color=tokens.text_secondary, size=15))
         self.clear_btn.setIcon(IconRegistry.get("trash", color=tokens.danger_fg, size=15))

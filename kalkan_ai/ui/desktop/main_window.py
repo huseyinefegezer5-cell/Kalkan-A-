@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
 )
 
 from kalkan_ai.ai import LocalLMStudioClient, SocAssistant, SocReadOnlyToolbox
+from kalkan_ai.ai.llama_server_manager import LlamaServerManager
 from kalkan_ai.core.config import (
+    LLM_BACKEND_LLAMA_SERVER,
     LLM_BACKEND_LM_STUDIO,
     LLM_BACKEND_OLLAMA,
     LLM_BACKEND_SETTINGS_KEY,
@@ -45,6 +47,7 @@ from kalkan_ai.database.repositories import (
     IocRepository,
     SettingsRepository,
     ThreatIntelRepository,
+    WatchlistRepository,
 )
 from kalkan_ai.email.email_connector import (
     delete_imap_profile,
@@ -69,13 +72,20 @@ from kalkan_ai.intelligence import (
     OfflineFeedImporter,
     ThreatIntelCredentialStore,
 )
+from kalkan_ai.intelligence.scheduled_intel_sync import (
+    ScheduledIntelSyncConfig,
+    ScheduledIntelSyncService,
+)
 from kalkan_ai.services import (
     AnalysisService,
+    HardwareProfileService,
     LocalRagIndex,
     NotificationPayload,
     NotificationService,
     ReportingService,
+    SocMetricsService,
     TimelineCorrelator,
+    WatchlistService,
     extract_sender_address,
 )
 from kalkan_ai.single_instance import (
@@ -128,7 +138,7 @@ _logger = get_logger("kalkan_ai.ui.desktop.main_window")
 _RAW_EXC_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning)):\s*")
 
 APP_USER_MODEL_ID = "KalkanAI.LocalSOC.Desktop"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 
 
 def _configure_windows_app_id(app_id: str = APP_USER_MODEL_ID) -> bool:
@@ -181,6 +191,8 @@ class KalkanWindow(QMainWindow):
         super().__init__()
         # Native Windows 11 DWM window chrome — FramelessWindowHint is strictly NOT used.
         self.config = config or AppConfig()
+        self._auto_check_status = bool(auto_check_status)
+        self._onboarding_dialog: Any | None = None
         self.config.ensure_data_dir()
         self.data_dir = self.config.data_dir
         self.db_path = self.config.db_path
@@ -296,6 +308,25 @@ class KalkanWindow(QMainWindow):
             toolbox=self.soc_toolbox,
             llm_client=self.llm_client,
             rag_index=self.rag_index,
+        )
+        # PAKET 5A: Opt-in hardware profile & managed local llama-server (never auto-downloads or auto-starts)
+        self.hardware_profile_service = HardwareProfileService()
+        self.llama_server_manager = LlamaServerManager(models_dir=self.config.models_dir)
+        # PAKET 5C: Live IOC Watchlist & Opt-in Scheduled NVD/KEV Intel Sync (disabled by default)
+        self.watchlist_repo = WatchlistRepository(self.db)
+        self.watchlist_service = WatchlistService(self.watchlist_repo)
+        self.intel_sync_service = ScheduledIntelSyncService(
+            cve_analyzer=self.cve_analyzer,
+            nvd_url=self.config.nvd_url,
+            kev_url=self.config.kev_url,
+        )
+        self.intel_sync_timer = QTimer(self)
+        self.intel_sync_timer.timeout.connect(self._on_scheduled_intel_sync_tick)
+        # PAKET 5D: Read-only SOC Metrics Service
+        self.soc_metrics_service = SocMetricsService(
+            self.db,
+            incident_repo=self.incident_repo,
+            cve_repo=self.cve_repo,
         )
         self.endpoint_analyzer = EndpointHealthAnalyzer(
             inventory_collector=SystemInventoryCollector(inventory_repo=self.inventory_repo),
@@ -501,6 +532,8 @@ class KalkanWindow(QMainWindow):
         self.analysis_tools.apply_theme(tokens)
         if self._settings_dialog is not None:
             self._settings_dialog.apply_theme(tokens)
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.apply_theme(tokens)
         for page in self._page_map.values():
             if hasattr(page, "apply_theme"):
                 page.apply_theme(tokens)
@@ -518,6 +551,8 @@ class KalkanWindow(QMainWindow):
         self.analysis_tools.retranslate_ui(i18n)
         if self._settings_dialog is not None:
             self._settings_dialog.retranslate_ui(i18n)
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.retranslate_ui(i18n)
 
     def _on_assistant_stream_token(self, token: str) -> None:
         if hasattr(self, "assistant_page") and self.busy_registry.is_busy("assistant"):
@@ -525,13 +560,31 @@ class KalkanWindow(QMainWindow):
 
     def _apply_llm_backend(self, backend: str) -> None:
         norm = str(backend or LLM_BACKEND_LM_STUDIO).strip().lower()
-        if norm not in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA}:
+        if norm not in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA, LLM_BACKEND_LLAMA_SERVER}:
             norm = LLM_BACKEND_LM_STUDIO
-        base_url = self.config.ollama_base_url if norm == LLM_BACKEND_OLLAMA else self.config.lm_studio_base_url
-        label = "Ollama" if norm == LLM_BACKEND_OLLAMA else "LM Studio"
+        api_key: str | None = None
+        if norm == LLM_BACKEND_OLLAMA:
+            base_url = self.config.ollama_base_url
+            label = "Ollama"
+        elif norm == LLM_BACKEND_LLAMA_SERVER:
+            base_url = (
+                self.llama_server_manager.base_url
+                if hasattr(self, "llama_server_manager") and self.llama_server_manager.is_running()
+                else self.config.llama_server_base_url
+            )
+            api_key = (
+                self.llama_server_manager.api_key
+                if hasattr(self, "llama_server_manager") and self.llama_server_manager.api_key
+                else "llama-server"
+            )
+            label = "llama-server"
+        else:
+            base_url = self.config.lm_studio_base_url
+            label = "LM Studio"
         self.llm_client = LocalLMStudioClient(
             backend=norm,
             base_url=base_url,
+            api_key=api_key,
             model=self.config.default_model,
             llm_timeout=self.config.llm_timeout,
         )
@@ -578,14 +631,26 @@ class KalkanWindow(QMainWindow):
             dlg.demo_toggle_requested.connect(self.demo_controller.toggle_demo)
             dlg.sentinel_config_changed.connect(self.sentinel_controller.update_config)
             dlg.tray_preferences_changed.connect(self.tray_prefs.update)
+            dlg.intel_sync_config_changed.connect(self._apply_intel_sync_config)
+            dlg.watchlist_add_requested.connect(self._add_watchlist_ioc_from_ui)
+            dlg.onboarding_requested.connect(self.open_onboarding_wizard)
             dlg.llm_backend_selected.connect(self._apply_llm_backend)
             self.sentinel_controller.status_changed.connect(
                 lambda st: self._settings_dialog.sync_state(sentinel_status=st) if self._settings_dialog is not None else None
             )
             self._settings_dialog = dlg
+            try:
+                self._settings_dialog.sync_state(hardware_profile=self.hardware_profile_service.detect())
+            except Exception:
+                self._settings_dialog.sync_state(hardware_profile="—")
         else:
             self._settings_dialog.apply_theme(self.theme_manager.tokens)
             self._settings_dialog.retranslate_ui(self.i18n_controller.i18n)
+            hw_prof = None
+            try:
+                hw_prof = self.hardware_profile_service.detect()
+            except Exception:
+                hw_prof = "—"
             self._settings_dialog.sync_state(
                 language=self.i18n_controller.language,
                 theme_mode=self.theme_manager.mode,
@@ -597,6 +662,7 @@ class KalkanWindow(QMainWindow):
                 lm_endpoint=self.llm_client.base_url,
                 db_path_text=str(self.db_path),
                 rule_engine=self.endpoint_soc.get_rule_engine(),
+                hardware_profile=hw_prof,
             )
         self._settings_dialog.show()
         self._settings_dialog.raise_()
@@ -693,12 +759,16 @@ class KalkanWindow(QMainWindow):
             return
 
         self.email_timer.stop()
+        if hasattr(self, "intel_sync_timer"):
+            self.intel_sync_timer.stop()
         if hasattr(self, "alerts_page"):
             self.alerts_page.stop_timers()
         if hasattr(self, "i18n_controller"):
             self.i18n_controller.disconnect_all()
         if hasattr(self, "sentinel_controller"):
             self.sentinel_controller.shutdown()
+        if hasattr(self, "llama_server_manager"):
+            self.llama_server_manager.stop(timeout=3.0)
         self.async_runner.shutdown(wait_ms=2000)
         if hasattr(self, "demo_controller"):
             self.demo_controller.exit_demo(reload_views=False)
@@ -712,6 +782,10 @@ class KalkanWindow(QMainWindow):
             self._settings_dialog.close()
             self._settings_dialog.deleteLater()
             self._settings_dialog = None
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.close()
+            self._onboarding_dialog.deleteLater()
+            self._onboarding_dialog = None
         if hasattr(self, "tray_manager") and self.tray_manager is not None:
             self.tray_manager.shutdown()
             self.tray_icon = None
@@ -736,6 +810,89 @@ class KalkanWindow(QMainWindow):
                 severity=payload.level,
                 event_key=event_key,
             )
+
+    def _apply_intel_sync_config(self, cfg: ScheduledIntelSyncConfig) -> None:
+        updated = self.intel_sync_service.update_config(cfg)
+        if updated.enabled and not self.demo_controller.is_demo_active:
+            self.intel_sync_timer.start(int(updated.interval_minutes) * 60 * 1000)
+        else:
+            self.intel_sync_timer.stop()
+
+    def _on_scheduled_intel_sync_tick(self) -> None:
+        if self.demo_controller.is_demo_active or not self.intel_sync_service.config.enabled:
+            return
+        self.async_runner.run(
+            self.intel_sync_service.run_once,
+            lambda _st: None,
+            lambda err: _logger.warning("Zamanlanmış istihbarat senkronizasyonu hatası: %s", redact_credentials(str(err))),
+        )
+
+    def _add_watchlist_ioc_from_ui(self, raw_value: str) -> None:
+        try:
+            entry = self.watchlist_service.add_ioc(raw_value)
+            self.show_toast(
+                self.i18n_controller.tr("watchlist.toast_added", value=entry["value_norm"]),
+                level="success",
+            )
+        except ValueError as exc:
+            self.show_toast(str(exc), level="warning")
+
+    def open_onboarding_wizard(self, *, show: bool = True):
+        """Open the 3-step opt-in onboarding wizard and sync selected preferences with SettingsDialog."""
+        from kalkan_ai.ui.desktop.widgets.onboarding_dialog import OnboardingWizardDialog
+        from kalkan_ai.ui.desktop.controllers.ui_state import TrayPreferencesState
+
+        if self._onboarding_dialog is not None:
+            self._onboarding_dialog.close()
+            self._onboarding_dialog.deleteLater()
+            self._onboarding_dialog = None
+
+        dlg = OnboardingWizardDialog(
+            hardware_service=self.hardware_profile_service,
+            current_backend=self.llm_client.backend,
+            smart_notifications_enabled=self.tray_prefs.current.smart_notifications_enabled,
+            minimize_to_tray_on_close=self.tray_prefs.current.minimize_to_tray_on_close,
+            intel_sync_enabled=self.intel_sync_service.config.enabled,
+            i18n=self.i18n_controller.i18n,
+            tokens=self.theme_manager.tokens,
+            parent=self,
+        )
+
+        def _apply_onboarding(prefs: dict[str, Any]) -> None:
+            self._apply_llm_backend(str(prefs.get("llm_backend") or LLM_BACKEND_LM_STUDIO))
+            self.tray_prefs.update(
+                TrayPreferencesState(
+                    minimize_to_tray_on_close=bool(prefs.get("minimize_to_tray_on_close", False)),
+                    smart_notifications_enabled=bool(prefs.get("smart_notifications_enabled", True)),
+                    notification_cooldown_seconds=self.tray_prefs.current.notification_cooldown_seconds,
+                )
+            )
+            self._apply_intel_sync_config(
+                ScheduledIntelSyncConfig(
+                    enabled=bool(prefs.get("intel_sync_enabled", False)),
+                    interval_minutes=self.intel_sync_service.config.interval_minutes,
+                )
+            )
+            if self._settings_dialog is not None:
+                self._settings_dialog.sync_state(
+                    llm_backend=self.llm_client.backend,
+                    lm_endpoint=self.llm_client.base_url,
+                    tray_preferences=self.tray_prefs.current,
+                    hardware_profile=dlg._hardware_profile,
+                )
+
+        def _sync_hw_on_close(_res: int) -> None:
+            if self._settings_dialog is not None:
+                self._settings_dialog.sync_state(hardware_profile=dlg._hardware_profile)
+
+        dlg.onboarding_completed.connect(_apply_onboarding)
+        dlg.finished.connect(_sync_hw_on_close)
+        self._onboarding_dialog = dlg
+        if show:
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+        return dlg
 
     # ------------------------------------------------------------------
     # Data Hydration (Strictly Real SQLite Data)
@@ -775,6 +932,16 @@ class KalkanWindow(QMainWindow):
                 "sonuç": result_dict,
             })
         self.logs_page.set_logs(self._analysis_logs_cache)
+        if hasattr(self, "logs_page") and hasattr(self.logs_page, "set_metrics"):
+            try:
+                metrics_svc = SocMetricsService(
+                    self.db,
+                    incident_repo=self.incident_repo,
+                    cve_repo=self.cve_repo,
+                )
+                self.logs_page.set_metrics(metrics_svc.compute_snapshot())
+            except Exception:
+                pass
 
         # Build Alerts/Incidents view list using canonical SQL status counts
         analysis_by_id = {a["id"]: a["sonuç"] for a in self._analysis_logs_cache}
@@ -2011,11 +2178,13 @@ class KalkanWindow(QMainWindow):
                 except Exception:
                     pass
             fb = getattr(answer, "fallback_reason_type", "")
-            backend_lbl = (
-                "Ollama"
-                if hasattr(self, "llm_client") and str(getattr(self.llm_client, "backend", "")).lower() == "ollama"
-                else "LM Studio"
-            )
+            raw_backend = str(getattr(self.llm_client, "backend", "")).lower() if hasattr(self, "llm_client") else ""
+            if raw_backend == LLM_BACKEND_OLLAMA:
+                backend_lbl = "Ollama"
+            elif raw_backend == LLM_BACKEND_LLAMA_SERVER:
+                backend_lbl = "llama-server"
+            else:
+                backend_lbl = "LM Studio"
             self.assistant_page.set_backend_label(backend_lbl)
             if answer.llm_offline or fb == "connection_error":
                 self.show_toast(

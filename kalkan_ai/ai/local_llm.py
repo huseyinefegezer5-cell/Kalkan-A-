@@ -25,6 +25,8 @@ from kalkan_ai.ai.response_validator import (
     validate_chat_content,
 )
 from kalkan_ai.core.config import (
+    LLAMA_SERVER_DEFAULT_URL,
+    LLM_BACKEND_LLAMA_SERVER,
     LLM_BACKEND_LM_STUDIO,
     LLM_BACKEND_OLLAMA,
     LM_STUDIO_DEFAULT_URL,
@@ -32,7 +34,11 @@ from kalkan_ai.core.config import (
 )
 from kalkan_ai.core.exceptions import LLMConnectionError, LLMSchemaError, LocalLLMOfflineError
 
-VALID_LLM_BACKENDS: frozenset[str] = frozenset({LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA})
+VALID_LLM_BACKENDS: frozenset[str] = frozenset({
+    LLM_BACKEND_LM_STUDIO,
+    LLM_BACKEND_OLLAMA,
+    LLM_BACKEND_LLAMA_SERVER,
+})
 
 
 def _ensure_local_lm_studio_url(base_url: str) -> str:
@@ -68,18 +74,23 @@ class LocalLMStudioClient:
         base_url: str | None = None,
         model: str | None = None,
         backend: str = LLM_BACKEND_LM_STUDIO,
+        api_key: str | None = None,
         llm_timeout: int = 60,
         http_provider: Callable[[], requests.Session] | None = None,
         openai_client: OpenAI | None = None,
     ):
         norm_backend = str(backend or LLM_BACKEND_LM_STUDIO).strip().lower()
         if norm_backend not in VALID_LLM_BACKENDS:
-            raise ValueError(f"Desteklenmeyen yerel LLM backend: {backend!r} (lm_studio veya ollama olmalı)")
+            raise ValueError(
+                f"Desteklenmeyen yerel LLM backend: {backend!r} (lm_studio, ollama veya llama_server olmalı)"
+            )
         self.backend = norm_backend
         if base_url:
             raw_url = base_url
         elif self.backend == LLM_BACKEND_OLLAMA:
             raw_url = os.getenv("OLLAMA_BASE_URL", OLLAMA_DEFAULT_URL)
+        elif self.backend == LLM_BACKEND_LLAMA_SERVER:
+            raw_url = os.getenv("LLAMA_SERVER_BASE_URL", LLAMA_SERVER_DEFAULT_URL)
         else:
             raw_url = os.getenv("LM_STUDIO_BASE_URL", LM_STUDIO_DEFAULT_URL)
         self.base_url = _ensure_local_lm_studio_url(raw_url)
@@ -88,10 +99,18 @@ class LocalLMStudioClient:
         self.connection_error = ""
         self._http_provider = http_provider
         self._default_http: requests.Session | None = None
-        api_key = "ollama" if self.backend == LLM_BACKEND_OLLAMA else self.API_KEY
+        if api_key is not None and str(api_key).strip():
+            resolved_key = str(api_key).strip()
+        elif self.backend == LLM_BACKEND_OLLAMA:
+            resolved_key = "ollama"
+        elif self.backend == LLM_BACKEND_LLAMA_SERVER:
+            resolved_key = "llama-server"
+        else:
+            resolved_key = self.API_KEY
+        self._api_key = resolved_key
         self.openai_client = openai_client or OpenAI(
             base_url=self.base_url,
-            api_key=api_key,
+            api_key=resolved_key,
             timeout=self.llm_timeout,
             max_retries=0,
         )
@@ -103,6 +122,8 @@ class LocalLMStudioClient:
         if self._default_http is None:
             self._default_http = requests.Session()
             self._default_http.headers.update({"User-Agent": "KalkanAI-SOC/2.0 (local security analysis)"})
+            if self.backend == LLM_BACKEND_LLAMA_SERVER and self._api_key:
+                self._default_http.headers.update({"Authorization": f"Bearer {self._api_key}"})
         return self._default_http
 
     def connection_status(self) -> tuple[bool, str]:
@@ -136,8 +157,8 @@ class LocalLMStudioClient:
             return False, self.model
 
     def _raw_chat(self, prompt: str, system_prompt: str) -> tuple[str, str]:
-        """Send a single inference request to local Ollama (/v1) or LM Studio (native + /v1 fallback)."""
-        if self.backend == LLM_BACKEND_OLLAMA:
+        """Send a single inference request to local Ollama/llama-server (/v1) or LM Studio (native + /v1 fallback)."""
+        if self.backend in {LLM_BACKEND_OLLAMA, LLM_BACKEND_LLAMA_SERVER}:
             return self._raw_chat_openai(prompt, system_prompt)
         native_url = self.base_url.rsplit("/v1", 1)[0] + "/api/v1/chat"
         try:

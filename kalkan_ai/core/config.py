@@ -16,8 +16,10 @@ PORTABLE_THREAT_INTEL_KEYRING_PREFIX = "KalkanAI-ThreatIntel-Portable-"
 
 LLM_BACKEND_LM_STUDIO = "lm_studio"
 LLM_BACKEND_OLLAMA = "ollama"
+LLM_BACKEND_LLAMA_SERVER = "llama_server"
 LM_STUDIO_DEFAULT_URL = "http://127.0.0.1:1234/v1"
 OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434/v1"
+LLAMA_SERVER_DEFAULT_URL = "http://127.0.0.1:8080/v1"
 LLM_BACKEND_SETTINGS_KEY = "llm_backend"
 
 
@@ -138,6 +140,9 @@ class AppConfig:
     ollama_base_url: str = field(
         default_factory=lambda: os.getenv("OLLAMA_BASE_URL", OLLAMA_DEFAULT_URL).rstrip("/")
     )
+    llama_server_base_url: str = field(
+        default_factory=lambda: os.getenv("LLAMA_SERVER_BASE_URL", LLAMA_SERVER_DEFAULT_URL).rstrip("/")
+    )
     llm_backend: str = field(
         default_factory=lambda: os.getenv("KALKAN_LLM_BACKEND", LLM_BACKEND_LM_STUDIO).strip().lower()
         or LLM_BACKEND_LM_STUDIO
@@ -157,6 +162,10 @@ class AppConfig:
     @property
     def db_path(self) -> Path:
         return self.data_dir / "soc_logs.sqlite3"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.data_dir / "models"
 
     @property
     def imap_profile_path(self) -> Path:

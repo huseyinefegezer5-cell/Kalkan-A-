@@ -305,9 +305,16 @@ def case_priority_label_tr(priority: str, *, lang: str = "tr") -> str:
     return tr_map.get(norm, priority or "—")
 
 
-def association_origin_label_tr(origin: str) -> str:
-    """Turkish display label for AssociationOrigin values."""
+def association_origin_label_tr(origin: str, *, lang: str = "tr") -> str:
+    """Localized display label for AssociationOrigin values (default 'tr')."""
     up = (origin or "").strip().upper()
+    if str(lang or "tr").strip().lower().startswith("en"):
+        en_map = {
+            "AUTO_DETECTED": "Auto-Detected",
+            "ANALYST_APPROVED": "Analyst Decision",
+            "LLM_SUGGESTED": "AI Suggestion (Unverified)",
+        }
+        return en_map.get(up, origin or "—")
     mapping = {
         "AUTO_DETECTED": "Otomatik Tespit",
         "ANALYST_APPROVED": "Analist Kararı",
@@ -316,9 +323,17 @@ def association_origin_label_tr(origin: str) -> str:
     return mapping.get(up, origin or "—")
 
 
-def association_status_label_tr(status: str) -> str:
-    """Turkish display label for AssociationApprovalStatus values."""
+def association_status_label_tr(status: str, *, lang: str = "tr") -> str:
+    """Localized display label for AssociationApprovalStatus values (default 'tr')."""
     up = (status or "").strip().upper()
+    if str(lang or "tr").strip().lower().startswith("en"):
+        en_map = {
+            "EVIDENCE_ONLY": "Evidence Only",
+            "PENDING_REVIEW": "Pending Review",
+            "APPROVED": "Approved",
+            "REJECTED": "Rejected",
+        }
+        return en_map.get(up, status or "—")
     mapping = {
         "EVIDENCE_ONLY": "Yalnızca Kanıt",
         "PENDING_REVIEW": "İnceleme Bekliyor",
@@ -328,9 +343,18 @@ def association_status_label_tr(status: str) -> str:
     return mapping.get(up, status or "—")
 
 
-def association_relation_label_tr(relation_type: str) -> str:
-    """Turkish display label for IOC/CVE relation_type values."""
+def association_relation_label_tr(relation_type: str, *, lang: str = "tr") -> str:
+    """Localized display label for IOC/CVE relation_type values (default 'tr')."""
     up = (relation_type or "").strip().upper()
+    if str(lang or "tr").strip().lower().startswith("en"):
+        en_map = {
+            "IOC_OBSERVED": "Observed IOC",
+            "CVE_TEXT_MENTION": "Text Mention",
+            "AFFECTED_SYSTEM": "Affected System",
+            "CONFIRMED_EXPLOIT": "Confirmed Exploit",
+            "LLM_HYPOTHESIS": "AI Hypothesis",
+        }
+        return en_map.get(up, relation_type or "—")
     mapping = {
         "IOC_OBSERVED": "Gözlemlenen IOC",
         "CVE_TEXT_MENTION": "Metin Referansı",

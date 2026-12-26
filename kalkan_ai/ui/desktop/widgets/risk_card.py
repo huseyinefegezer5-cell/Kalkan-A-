@@ -5,7 +5,7 @@ import html
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 
 from kalkan_ai.ui.desktop.helpers import (
     defang_text,
@@ -93,17 +93,21 @@ class RiskResultCard(GlassCard):
         self.score_bar.setFixedHeight(7)
         layout.addWidget(self.score_bar)
 
-        # Recommended action strip
+        # Recommended action strip (guaranteed vertical room so word-wrapped action never squishes)
         self.action_frame = QFrame()
+        self.action_frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.action_frame.setMinimumHeight(54)
         action_l = QVBoxLayout(self.action_frame)
         action_l.setContentsMargins(12, 10, 12, 10)
-        action_l.setSpacing(3)
+        action_l.setSpacing(4)
         self.action_title = QLabel("Önerilen Aksiyon")
         self.action_title.setStyleSheet("font-size: 12px; font-weight: 700; background: transparent;")
         action_l.addWidget(self.action_title)
         self.action_text = QLabel("")
         self.action_text.setTextFormat(Qt.TextFormat.PlainText)
         self.action_text.setWordWrap(True)
+        self.action_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.action_text.setMinimumHeight(20)
         action_l.addWidget(self.action_text)
         self.action_frame.hide()
         layout.addWidget(self.action_frame)

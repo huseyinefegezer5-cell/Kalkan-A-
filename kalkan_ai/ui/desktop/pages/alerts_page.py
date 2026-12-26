@@ -281,11 +281,12 @@ class AlertsPage(QWidget):
         )
         self.ioc_evidence_table.setMinimumHeight(135)
         self.ioc_evidence_table.setColumnWidth(0, 175)
-        self.ioc_evidence_table.setColumnWidth(1, 115)
-        self.ioc_evidence_table.setColumnWidth(2, 135)
-        self.ioc_evidence_table.setColumnWidth(3, 60)
-        self.ioc_evidence_table.setColumnWidth(4, 110)
-        self.ioc_evidence_table.setColumnWidth(5, 110)
+        self.ioc_evidence_table.setColumnWidth(1, 125)
+        self.ioc_evidence_table.setColumnWidth(2, 145)
+        self.ioc_evidence_table.setColumnWidth(3, 88)
+        self.ioc_evidence_table.setColumnWidth(4, 115)
+        self.ioc_evidence_table.setColumnWidth(5, 115)
+        self.ioc_evidence_table.setColumnWidth(6, 220)
         self.ioc_evidence_table.itemSelectionChanged.connect(self._on_ioc_evidence_selected)
         ev_l.addWidget(self.ioc_evidence_table, 1)
 
@@ -320,8 +321,8 @@ class AlertsPage(QWidget):
         self.ioc_local_feed_table.setMinimumHeight(125)
         self.ioc_local_feed_table.setMaximumHeight(165)
         self.ioc_local_feed_table.setColumnWidth(0, 125)
-        self.ioc_local_feed_table.setColumnWidth(1, 75)
-        self.ioc_local_feed_table.setColumnWidth(2, 55)
+        self.ioc_local_feed_table.setColumnWidth(1, 80)
+        self.ioc_local_feed_table.setColumnWidth(2, 82)
         intel_row.addWidget(self.ioc_local_feed_table, 1)
 
         self.ioc_external_enrich_table = KalkanTableWidget(
@@ -330,8 +331,8 @@ class AlertsPage(QWidget):
         self.ioc_external_enrich_table.setMinimumHeight(125)
         self.ioc_external_enrich_table.setMaximumHeight(165)
         self.ioc_external_enrich_table.setColumnWidth(0, 115)
-        self.ioc_external_enrich_table.setColumnWidth(1, 75)
-        self.ioc_external_enrich_table.setColumnWidth(2, 55)
+        self.ioc_external_enrich_table.setColumnWidth(1, 80)
+        self.ioc_external_enrich_table.setColumnWidth(2, 82)
         self.ioc_external_enrich_table.setColumnWidth(3, 88)
         self.ioc_external_enrich_table.setColumnWidth(4, 105)
         intel_row.addWidget(self.ioc_external_enrich_table, 2)
@@ -349,11 +350,11 @@ class AlertsPage(QWidget):
         self.cve_evidence_table.setMinimumHeight(135)
         self.cve_evidence_table.setColumnWidth(0, 125)
         self.cve_evidence_table.setColumnWidth(1, 95)
-        self.cve_evidence_table.setColumnWidth(2, 115)
-        self.cve_evidence_table.setColumnWidth(3, 135)
-        self.cve_evidence_table.setColumnWidth(4, 60)
-        self.cve_evidence_table.setColumnWidth(5, 110)
-        self.cve_evidence_table.setColumnWidth(6, 130)
+        self.cve_evidence_table.setColumnWidth(2, 125)
+        self.cve_evidence_table.setColumnWidth(3, 145)
+        self.cve_evidence_table.setColumnWidth(4, 88)
+        self.cve_evidence_table.setColumnWidth(5, 115)
+        self.cve_evidence_table.setColumnWidth(6, 135)
         self.cve_evidence_table.itemSelectionChanged.connect(self._on_cve_evidence_selected)
         ev_l.addWidget(self.cve_evidence_table, 1)
 
@@ -1257,12 +1258,37 @@ class AlertsPage(QWidget):
         self._last_timeline = None
         self._render_timeline()
 
-    @staticmethod
-    def _format_origin_cell(origin: str, initial_origin: str) -> str:
-        cur = association_origin_label_tr(origin)
-        init = association_origin_label_tr(initial_origin)
-        if initial_origin and origin and initial_origin.upper() != origin.upper():
-            return f"{cur} (İlk: {init})"
+    def _format_relation_cell(self, relation_type: str) -> str:
+        up = (relation_type or "").strip().upper()
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        fallback = association_relation_label_tr(up, lang=lang)
+        if self._i18n is not None and up in {
+            "IOC_OBSERVED",
+            "CVE_TEXT_MENTION",
+            "AFFECTED_SYSTEM",
+            "CONFIRMED_EXPLOIT",
+            "LLM_HYPOTHESIS",
+        }:
+            return self._i18n.tr(f"evidence.rel_{up}")
+        return fallback
+
+    def _format_origin_cell(self, origin: str, initial_origin: str) -> str:
+        lang = self._i18n.language if self._i18n is not None else "tr"
+        known = {"AUTO_DETECTED", "ANALYST_APPROVED", "LLM_SUGGESTED"}
+        cur_up = (origin or "").strip().upper()
+        init_up = (initial_origin or "").strip().upper()
+        cur = (
+            self._i18n.tr(f"evidence.origin_{cur_up}")
+            if self._i18n is not None and cur_up in known
+            else association_origin_label_tr(origin, lang=lang)
+        )
+        init = (
+            self._i18n.tr(f"evidence.origin_{init_up}")
+            if self._i18n is not None and init_up in known
+            else association_origin_label_tr(initial_origin, lang=lang)
+        )
+        if initial_origin and origin and init_up != cur_up:
+            return self._tr("evidence.origin_initial", "{current} (İlk: {initial})", current=cur, initial=init)
         return cur
 
     @staticmethod
@@ -1352,10 +1378,11 @@ class AlertsPage(QWidget):
                 row = self.ioc_evidence_table.rowCount()
                 self.ioc_evidence_table.insertRow(row)
                 ioc_disp = defang_text(f"{lnk.get('ioc_type', '')}: {lnk.get('value_norm', '')}")
-                rel_disp = association_relation_label_tr(str(lnk.get("relation_type", "")))
+                lang = self._i18n.language if self._i18n is not None else "tr"
+                rel_disp = self._format_relation_cell(str(lnk.get("relation_type", "")))
                 orig_disp = self._format_origin_cell(str(lnk.get("origin", "")), str(lnk.get("initial_origin", "")))
                 conf_disp = f"%{int(round(float(lnk.get('confidence', 0.0)) * 100))}"
-                st_disp = association_status_label_tr(str(lnk.get("approval_status", "")))
+                st_disp = association_status_label_tr(str(lnk.get("approval_status", "")), lang=lang)
                 multi_disp, multi_tip = self._format_multi_incident_cell(
                     int(lnk.get("linked_incident_count", 1)),
                     list(lnk.get("other_incident_ids") or []),
@@ -1413,10 +1440,11 @@ class AlertsPage(QWidget):
                 if lnk.get("kev_listed"):
                     cvss_parts.append("KEV")
                 cvss_disp = " · ".join(cvss_parts)
-                rel_disp = association_relation_label_tr(str(lnk.get("relation_type", "")))
+                lang = self._i18n.language if self._i18n is not None else "tr"
+                rel_disp = self._format_relation_cell(str(lnk.get("relation_type", "")))
                 orig_disp = self._format_origin_cell(str(lnk.get("origin", "")), str(lnk.get("initial_origin", "")))
                 conf_disp = f"%{int(round(float(lnk.get('confidence', 0.0)) * 100))}"
-                st_disp = association_status_label_tr(str(lnk.get("approval_status", "")))
+                st_disp = association_status_label_tr(str(lnk.get("approval_status", "")), lang=lang)
                 impact_disp = (
                     "Doğrulanmış Etki" if bool(lnk.get("is_confirmed_system_impact", False)) else "Etki Kanıtı Değil"
                 )
@@ -2167,6 +2195,18 @@ class AlertsPage(QWidget):
         if not self._last_notes and preserved_notes:
             self._last_notes = preserved_notes
             self._render_notes_table()
+
+        if self._selected_record_id and (self._last_ioc_links or self._last_cve_links):
+            self.set_incident_evidence(
+                self._selected_record_id,
+                ioc_links=self._last_ioc_links,
+                cve_links=self._last_cve_links,
+                audit_logs=self._last_audit_logs,
+                tags=self._last_tags,
+                tasks=self._last_tasks,
+                notes=self._last_notes,
+                case_audit_log=self._last_case_audit_log,
+            )
 
         ev_total = len(self._last_ioc_links) + len(self._last_cve_links)
         au_total = len(self._last_audit_logs)

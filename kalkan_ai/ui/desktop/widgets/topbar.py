@@ -163,6 +163,11 @@ class TopStatusBar(QWidget):
         self.demo_banner_label.setStyleSheet(
             f"color: {t.warning_fg}; font-size: 12.5px; font-weight: 700; background: transparent;"
         )
+        self.demo_exit_button.setStyleSheet(
+            f"QPushButton {{ background-color: {t.card_bg}; color: {t.warning_fg}; "
+            f"border: 1px solid {t.warning_border}; border-radius: 8px; padding: 4px 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {t.warning_bg}; }}"
+        )
 
     def set_unread_alerts(
         self,

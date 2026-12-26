@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
@@ -33,15 +34,90 @@ MAX_RULES_TOTAL = 200
 
 SEVERITY_RANK: dict[str, int] = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
-# Heuristic ReDoS detector: rejects nested quantifiers like (a+)+, (.*)*, (\w+){2,}, (a|aa)+
+# Heuristic ReDoS detector: rejects nested quantifiers like (a+)+, (.*)*, (\w+){2,}, (a|aa)+, (a|a)+
 _NESTED_QUANTIFIER_RE = re.compile(
     r"\([^()]{0,120}[+*?]\s*\)[\s]*[+*{]"
     r"|\([^()]{0,120}\{[0-9,]+\}\s*\)[\s]*[+*{]"
     r"|\(\?:[^()]{0,120}[+*?]\s*\)[\s]*[+*{]"
+    r"|\((?:\?:)?[^()|]{1,32}\|[^()]{1,64}\)[\s]*[+*{]"
     r"|(?:\.\*){2,}"
     r"|(?:\.\+){2,}"
 )
 _BACKREF_QUANT_RE = re.compile(r"\\[1-9]\s*[+*{]")
+
+
+def _has_nested_quantifiers(expr: str) -> bool:
+    """Detect multi-level nested quantifiers (e.g. `((a+))+`, `(a(b*)+)*`) that evade flat regex checks."""
+    stack: list[bool] = []  # True if current group contains any unbounded quantifier (`+`, `*`, `{m,}`)
+    in_char_class = False
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if in_char_class:
+            if ch == "]":
+                in_char_class = False
+            i += 1
+            continue
+        if ch == "[":
+            in_char_class = True
+            i += 1
+            continue
+        if ch == "(":
+            stack.append(False)
+            i += 1
+            continue
+        if ch == ")":
+            inner_has_quant = stack.pop() if stack else False
+            j = i + 1
+            while j < n and expr[j].isspace():
+                j += 1
+            has_outer_quant = j < n and expr[j] in ("+", "*", "{")
+            if inner_has_quant and has_outer_quant:
+                return True
+            if stack and (inner_has_quant or has_outer_quant):
+                stack[-1] = True
+            i += 1
+            continue
+        if ch in ("+", "*") and stack:
+            stack[-1] = True
+        elif ch == "{" and stack:
+            end_brace = expr.find("}", i + 1)
+            if end_brace != -1 and "," in expr[i + 1 : end_brace]:
+                stack[-1] = True
+        i += 1
+    return False
+
+
+@dataclass(frozen=True)
+class DryRunResult:
+    """Result of evaluating a single Sigma-Lite rule against sample text in dry-run mode."""
+
+    matched: bool
+    rule_id: str
+    title: str
+    target: str
+    severity: str
+    matched_patterns: tuple[str, ...]
+    suppressed_by_not_pattern: bool
+    elapsed_ms: float
+    timed_out: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "matched": self.matched,
+            "rule_id": self.rule_id,
+            "title": self.title,
+            "target": self.target,
+            "severity": self.severity,
+            "matched_patterns": list(self.matched_patterns),
+            "suppressed_by_not_pattern": self.suppressed_by_not_pattern,
+            "elapsed_ms": round(self.elapsed_ms, 3),
+            "timed_out": self.timed_out,
+        }
 
 
 class RuleValidationError(ValueError):
@@ -116,7 +192,11 @@ def validate_pattern(raw_pattern: Any) -> str:
         expr = pat[6:].strip()
         if not expr:
             raise RuleValidationError("Boş regex ifadesi kabul edilmez.")
-        if _NESTED_QUANTIFIER_RE.search(expr) or _BACKREF_QUANT_RE.search(expr):
+        if (
+            _NESTED_QUANTIFIER_RE.search(expr)
+            or _BACKREF_QUANT_RE.search(expr)
+            or _has_nested_quantifiers(expr)
+        ):
             raise RuleValidationError(
                 f"Güvensiz/ReDoS riski taşıyan iç içe tekrarlı regex reddedildi: {expr[:64]}"
             )
@@ -400,6 +480,105 @@ class CustomRuleEngine:
         if persist:
             self.save_to_disk()
         return rule
+
+    def delete_rule(self, rule_id: str, *, persist: bool = True) -> bool:
+        """Delete a user-defined rule (built-in SOC rules are protected from deletion)."""
+        rid = str(rule_id or "").strip()
+        rule = self._rules.get(rid)
+        if rule is None:
+            return False
+        if rule.builtin:
+            raise RuleValidationError(f"Yerleşik SOC kuralı silinemez (yalnızca devre dışı bırakılabilir): {rid}")
+        del self._rules[rid]
+        if persist:
+            self.save_to_disk()
+        return True
+
+    def dry_run_rule(
+        self,
+        rule_or_dict: dict[str, Any] | CustomRule,
+        sample_text: str,
+        *,
+        timeout_ms: int = 250,
+    ) -> DryRunResult:
+        """Validate and test a single Sigma-Lite rule against sample text with a monotonic time budget."""
+        rule = (
+            rule_or_dict
+            if isinstance(rule_or_dict, CustomRule)
+            else validate_rule_dict(rule_or_dict, force_builtin=False)
+        )
+        t0 = time.monotonic()
+        budget_sec = max(0.02, min(5.0, float(timeout_ms) / 1000.0))
+        deadline = t0 + budget_sec
+
+        text = str(sample_text or "")
+        raw_bytes = text.encode("utf-8", errors="ignore")
+        if len(raw_bytes) > MAX_INPUT_BYTES:
+            bounded = raw_bytes[:MAX_INPUT_BYTES].decode("utf-8", errors="ignore")
+        else:
+            bounded = text
+        bounded_lower = bounded.lower()
+
+        # Check exclusion patterns first
+        for npat in rule.not_patterns:
+            if time.monotonic() > deadline:
+                return DryRunResult(
+                    matched=False,
+                    rule_id=rule.id,
+                    title=rule.title,
+                    target=rule.target,
+                    severity=rule.severity,
+                    matched_patterns=(),
+                    suppressed_by_not_pattern=False,
+                    elapsed_ms=(time.monotonic() - t0) * 1000.0,
+                    timed_out=True,
+                )
+            if _match_single_pattern(npat, bounded, bounded_lower):
+                return DryRunResult(
+                    matched=False,
+                    rule_id=rule.id,
+                    title=rule.title,
+                    target=rule.target,
+                    severity=rule.severity,
+                    matched_patterns=(),
+                    suppressed_by_not_pattern=True,
+                    elapsed_ms=(time.monotonic() - t0) * 1000.0,
+                    timed_out=False,
+                )
+
+        hit_pats: list[str] = []
+        for pat in rule.patterns:
+            if time.monotonic() > deadline:
+                return DryRunResult(
+                    matched=False,
+                    rule_id=rule.id,
+                    title=rule.title,
+                    target=rule.target,
+                    severity=rule.severity,
+                    matched_patterns=tuple(hit_pats),
+                    suppressed_by_not_pattern=False,
+                    elapsed_ms=(time.monotonic() - t0) * 1000.0,
+                    timed_out=True,
+                )
+            if _match_single_pattern(pat, bounded, bounded_lower):
+                hit_pats.append(pat)
+
+        matched = (
+            len(hit_pats) == len(rule.patterns)
+            if rule.match_mode == "all_of"
+            else len(hit_pats) > 0
+        )
+        return DryRunResult(
+            matched=matched,
+            rule_id=rule.id,
+            title=rule.title,
+            target=rule.target,
+            severity=rule.severity,
+            matched_patterns=tuple(hit_pats),
+            suppressed_by_not_pattern=False,
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+            timed_out=False,
+        )
 
     def evaluate(self, text: str, *, target: str) -> list[RuleMatch]:
         """Evaluate all enabled rules for `target` against `text` (strictly read-only, 64 KB cap)."""

@@ -3,8 +3,8 @@
 # Windows EXE sürüm ve yayıncı metaverisi (PyInstaller VSVersionInfo)
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 5, 0, 0),
-    prodvers=(1, 5, 0, 0),
+    filevers=(1, 6, 0, 0),
+    prodvers=(1, 6, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -20,12 +20,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Kalkan AI'),
             StringStruct('FileDescription', 'Kalkan AI — Yerel SOC ve Oltalama Analiz Platformu'),
-            StringStruct('FileVersion', '1.5.0.0'),
+            StringStruct('FileVersion', '1.6.0.0'),
             StringStruct('InternalName', 'KalkanAI'),
             StringStruct('LegalCopyright', 'Copyright (c) 2026 Kalkan AI'),
             StringStruct('OriginalFilename', 'Kalkan AI.exe'),
             StringStruct('ProductName', 'Kalkan AI'),
-            StringStruct('ProductVersion', '1.5.0'),
+            StringStruct('ProductVersion', '1.6.0'),
           ],
         )
       ]

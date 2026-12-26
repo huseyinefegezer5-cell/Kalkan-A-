@@ -262,8 +262,8 @@ class TestV140AuditWiring(unittest.TestCase):
             self.app.processEvents()
 
     def test_8_and_9_benchmark_dry_run_rejects_remote_url_and_version_is_1_4_0(self) -> None:
-        self.assertTrue(kalkan_ai.__version__.startswith(("1.4.", "1.5.")))
-        self.assertTrue(APP_VERSION.startswith(("1.4.", "1.5.")))
+        self.assertTrue(kalkan_ai.__version__.startswith(("1.4.", "1.5.", "1.6.")))
+        self.assertTrue(APP_VERSION.startswith(("1.4.", "1.5.", "1.6.")))
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 run_benchmark(

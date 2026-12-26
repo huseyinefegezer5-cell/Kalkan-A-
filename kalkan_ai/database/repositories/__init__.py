@@ -10,6 +10,7 @@ from kalkan_ai.database.repositories.ioc_repo import IocRepository
 from kalkan_ai.database.repositories.rag_repo import RagRepository
 from kalkan_ai.database.repositories.settings_repo import SettingsRepository
 from kalkan_ai.database.repositories.threat_intel_repo import ThreatIntelRepository
+from kalkan_ai.database.repositories.watchlist_repo import WatchlistRepository
 
 __all__ = [
     "AnalysisRepository",
@@ -21,4 +22,5 @@ __all__ = [
     "RagRepository",
     "SettingsRepository",
     "ThreatIntelRepository",
+    "WatchlistRepository",
 ]

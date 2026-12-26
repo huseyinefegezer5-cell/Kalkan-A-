@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
 )
 
 from kalkan_ai.core.config import (
+    LLAMA_SERVER_DEFAULT_URL,
+    LLM_BACKEND_LLAMA_SERVER,
     LLM_BACKEND_LM_STUDIO,
     LLM_BACKEND_OLLAMA,
     LLM_BACKEND_SETTINGS_KEY,
@@ -35,6 +37,10 @@ from kalkan_ai.core.config import (
 )
 from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.endpoint.active_sentinel import ALLOWED_IMAP_INTERVAL_MINUTES, SentinelConfig
+from kalkan_ai.intelligence.scheduled_intel_sync import (
+    ALLOWED_INTEL_SYNC_INTERVALS,
+    ScheduledIntelSyncConfig,
+)
 from kalkan_ai.rules.custom_rule_engine import CustomRuleEngine, RuleValidationError
 from kalkan_ai.ui.desktop.controllers.ui_state import TrayPreferencesState
 from kalkan_ai.ui.desktop.helpers import escape_qt_mnemonic, plain_tooltip_text, risk_level_label_tr, sanitize_ui_text
@@ -65,8 +71,11 @@ class SettingsDialog(QDialog):
     theme_selected = Signal(object)  # ThemeMode
     demo_toggle_requested = Signal()
     sentinel_config_changed = Signal(object)  # SentinelConfig
-    llm_backend_selected = Signal(str)  # "lm_studio" | "ollama"
+    llm_backend_selected = Signal(str)  # "lm_studio" | "ollama" | "llama_server"
     tray_preferences_changed = Signal(object)  # TrayPreferencesState
+    intel_sync_config_changed = Signal(object)  # ScheduledIntelSyncConfig
+    watchlist_add_requested = Signal(str)
+    onboarding_requested = Signal()
 
     def __init__(
         self,
@@ -419,7 +428,139 @@ class SettingsDialog(QDialog):
         self.rules_status_label.setWordWrap(True)
         rc_l.addWidget(self.rules_status_label)
 
+        # PAKET 5B: Sigma-Lite Rule Studio (responsive multi-row layout prevents button clipping)
+        studio_row1 = QHBoxLayout()
+        studio_row1.setSpacing(6)
+        self.rule_id_edit = QLineEdit()
+        self.rule_id_edit.setPlaceholderText("Kural ID (ör. CUSTOM-PS-01)")
+        studio_row1.addWidget(self.rule_id_edit, 1)
+
+        self.rule_title_edit = QLineEdit()
+        self.rule_title_edit.setPlaceholderText("Kural başlığı…")
+        studio_row1.addWidget(self.rule_title_edit, 2)
+        rc_l.addLayout(studio_row1)
+
+        studio_row1b = QHBoxLayout()
+        studio_row1b.setSpacing(6)
+        self.rule_target_combo = QComboBox()
+        self.rule_target_combo.setMinimumWidth(110)
+        for tgt in ("event_log", "process", "email", "file"):
+            self.rule_target_combo.addItem(tgt, tgt)
+        studio_row1b.addWidget(self.rule_target_combo)
+
+        self.rule_severity_combo = QComboBox()
+        self.rule_severity_combo.setMinimumWidth(110)
+        for sev in ("LOW", "MEDIUM", "HIGH", "CRITICAL"):
+            self.rule_severity_combo.addItem(sev, sev)
+        self.rule_severity_combo.setCurrentIndex(2)
+        studio_row1b.addWidget(self.rule_severity_combo)
+        studio_row1b.addStretch(1)
+        rc_l.addLayout(studio_row1b)
+
+        self.rule_patterns_edit = QLineEdit()
+        self.rule_patterns_edit.setPlaceholderText("Desenler (virgülle ayırın, regex:... desteklenir)")
+        rc_l.addWidget(self.rule_patterns_edit)
+
+        studio_btn_row = QHBoxLayout()
+        studio_btn_row.setSpacing(8)
+        self.rule_save_button = QPushButton()
+        self.rule_save_button.setProperty("variant", "primary")
+        self.rule_save_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.rule_save_button.setStyleSheet("padding: 6px 12px;")
+        self.rule_save_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rule_save_button.clicked.connect(self.save_studio_rule)
+        studio_btn_row.addWidget(self.rule_save_button)
+
+        self.rule_delete_button = QPushButton()
+        self.rule_delete_button.setProperty("variant", "secondary")
+        self.rule_delete_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.rule_delete_button.setStyleSheet("padding: 6px 12px;")
+        self.rule_delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rule_delete_button.clicked.connect(self.delete_selected_rule)
+        studio_btn_row.addWidget(self.rule_delete_button)
+        studio_btn_row.addStretch(1)
+        rc_l.addLayout(studio_btn_row)
+
+        self.rule_dry_run_input = QLineEdit()
+        self.rule_dry_run_input.setPlaceholderText("Dry-run için örnek olay/log metni yapıştırın…")
+        rc_l.addWidget(self.rule_dry_run_input)
+
+        dry_btn_row = QHBoxLayout()
+        dry_btn_row.setSpacing(8)
+        self.rule_dry_run_button = QPushButton()
+        self.rule_dry_run_button.setProperty("variant", "secondary")
+        self.rule_dry_run_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.rule_dry_run_button.setStyleSheet("padding: 6px 12px;")
+        self.rule_dry_run_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rule_dry_run_button.clicked.connect(self.run_studio_dry_run)
+        dry_btn_row.addWidget(self.rule_dry_run_button)
+        dry_btn_row.addStretch(1)
+        rc_l.addLayout(dry_btn_row)
+
+        self.rule_dry_run_result_label = QLabel("")
+        self.rule_dry_run_result_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.rule_dry_run_result_label.setProperty("role", "caption")
+        self.rule_dry_run_result_label.setWordWrap(True)
+        rc_l.addWidget(self.rule_dry_run_result_label)
+
         self.extra_sections_layout.addWidget(self.rules_card)
+
+        # PAKET 5C: Live IOC Watchlist & Opt-In Scheduled NVD/KEV Intel Sync Card
+        self.watchlist_card = GlassCard(elevated=True)
+        wc_l = QVBoxLayout(self.watchlist_card)
+        wc_l.setContentsMargins(16, 14, 16, 14)
+        wc_l.setSpacing(8)
+
+        self.watchlist_section_label = QLabel()
+        self.watchlist_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.watchlist_section_label.setProperty("role", "section-title")
+        wc_l.addWidget(self.watchlist_section_label)
+
+        self.watchlist_input = QLineEdit()
+        self.watchlist_input.setPlaceholderText("Kritik IOC ekle (IP, domain, URL, MD5/SHA-1/SHA-256)…")
+        wc_l.addWidget(self.watchlist_input)
+
+        wl_btn_row = QHBoxLayout()
+        wl_btn_row.setSpacing(8)
+        self.watchlist_add_button = QPushButton()
+        self.watchlist_add_button.setProperty("variant", "secondary")
+        self.watchlist_add_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.watchlist_add_button.setStyleSheet("padding: 6px 12px;")
+        self.watchlist_add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.watchlist_add_button.clicked.connect(self._emit_watchlist_add)
+        wl_btn_row.addWidget(self.watchlist_add_button)
+        wl_btn_row.addStretch(1)
+        wc_l.addLayout(wl_btn_row)
+
+        self.intel_sync_enabled_check = QCheckBox()
+        self.intel_sync_enabled_check.setChecked(False)
+        self.intel_sync_enabled_check.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.intel_sync_enabled_check.toggled.connect(self._emit_intel_sync_config)
+        wc_l.addWidget(self.intel_sync_enabled_check)
+
+        sync_row = QHBoxLayout()
+        sync_row.setSpacing(8)
+        self.intel_sync_interval_label = QLabel()
+        self.intel_sync_interval_label.setTextFormat(Qt.TextFormat.PlainText)
+        sync_row.addWidget(self.intel_sync_interval_label)
+        self.intel_sync_interval_combo = QComboBox()
+        for mins in ALLOWED_INTEL_SYNC_INTERVALS:
+            self.intel_sync_interval_combo.addItem(f"{mins // 60} h" if mins >= 60 else f"{mins} m", mins)
+        idx_default = self.intel_sync_interval_combo.findData(360)
+        if idx_default >= 0:
+            self.intel_sync_interval_combo.setCurrentIndex(idx_default)
+        self.intel_sync_interval_combo.currentIndexChanged.connect(self._emit_intel_sync_config)
+        sync_row.addWidget(self.intel_sync_interval_combo)
+        sync_row.addStretch(1)
+        wc_l.addLayout(sync_row)
+
+        self.intel_sync_status_label = QLabel()
+        self.intel_sync_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.intel_sync_status_label.setProperty("role", "caption")
+        self.intel_sync_status_label.setWordWrap(True)
+        wc_l.addWidget(self.intel_sync_status_label)
+
+        self.extra_sections_layout.addWidget(self.watchlist_card)
         lay.addLayout(self.extra_sections_layout)
         lay.addStretch(1)
         return page
@@ -452,9 +593,22 @@ class SettingsDialog(QDialog):
         self.privacy_backend_combo.setMinimumHeight(34)
         self.privacy_backend_combo.addItem("LM Studio (127.0.0.1:1234)", LLM_BACKEND_LM_STUDIO)
         self.privacy_backend_combo.addItem("Ollama (127.0.0.1:11434)", LLM_BACKEND_OLLAMA)
+        self.privacy_backend_combo.addItem("Yönetilen Yerel Motor (llama-server)", LLM_BACKEND_LLAMA_SERVER)
         self.privacy_backend_combo.currentIndexChanged.connect(self._on_llm_backend_changed)
         backend_row.addWidget(self.privacy_backend_combo, 1)
         pc_l.addLayout(backend_row)
+
+        hw_row = QHBoxLayout()
+        hw_row.setSpacing(8)
+        self.hardware_profile_title = QLabel()
+        self.hardware_profile_title.setTextFormat(Qt.TextFormat.PlainText)
+        hw_row.addWidget(self.hardware_profile_title)
+        self.hardware_profile_label = QLabel("—")
+        self.hardware_profile_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.hardware_profile_label.setProperty("role", "caption")
+        self.hardware_profile_label.setWordWrap(True)
+        hw_row.addWidget(self.hardware_profile_label, 1)
+        pc_l.addLayout(hw_row)
 
         lm_row = QHBoxLayout()
         lm_row.setSpacing(8)
@@ -588,6 +742,12 @@ class SettingsDialog(QDialog):
         self.guide_about_label.setProperty("role", "caption")
         self.guide_about_label.setWordWrap(True)
         lay.addWidget(self.guide_about_label)
+
+        self.guide_onboarding_button = QPushButton()
+        self.guide_onboarding_button.setProperty("variant", "secondary")
+        self.guide_onboarding_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.guide_onboarding_button.clicked.connect(self.onboarding_requested.emit)
+        lay.addWidget(self.guide_onboarding_button, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
         return page
 
@@ -666,6 +826,89 @@ class SettingsDialog(QDialog):
             )
         )
         return True
+
+    def _build_studio_rule_payload(self) -> dict[str, Any]:
+        patterns = [p.strip() for p in self.rule_patterns_edit.text().split(",") if p.strip()]
+        return {
+            "id": self.rule_id_edit.text().strip(),
+            "title": self.rule_title_edit.text().strip(),
+            "description": self.rule_title_edit.text().strip(),
+            "target": str(self.rule_target_combo.currentData() or "event_log"),
+            "severity": str(self.rule_severity_combo.currentData() or "HIGH"),
+            "match_mode": "any_of",
+            "patterns": patterns,
+            "enabled": True,
+        }
+
+    def save_studio_rule(self) -> tuple[bool, str]:
+        try:
+            saved = self._rule_engine.add_or_update_rule(self._build_studio_rule_payload())
+            self._refresh_rules_table()
+            msg = self._i18n.tr("rules.studio_saved", rule_id=saved.id)
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(msg, max_len=220))
+            return True, msg
+        except RuleValidationError as exc:
+            err = self._i18n.tr("rules.import_error", error=str(exc))
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(err, max_len=220))
+            return False, err
+
+    def delete_selected_rule(self) -> tuple[bool, str]:
+        rid = self._selected_rule_id() or self.rule_id_edit.text().strip()
+        if not rid:
+            msg = self._i18n.tr("rules.select_first")
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(msg)
+            return False, msg
+        try:
+            removed = self._rule_engine.delete_rule(rid)
+            if removed:
+                self._refresh_rules_table()
+                msg = self._i18n.tr("rules.studio_deleted", rule_id=rid)
+                self._rules_status_is_default = False
+                self.rules_status_label.setText(sanitize_ui_text(msg, max_len=220))
+                return True, msg
+            return False, ""
+        except RuleValidationError as exc:
+            err = self._i18n.tr("rules.import_error", error=str(exc))
+            self._rules_status_is_default = False
+            self.rules_status_label.setText(sanitize_ui_text(err, max_len=220))
+            return False, err
+
+    def run_studio_dry_run(self) -> tuple[bool, str]:
+        sample = self.rule_dry_run_input.text()
+        try:
+            if self.rule_id_edit.text().strip() and self.rule_patterns_edit.text().strip():
+                res = self._rule_engine.dry_run_rule(self._build_studio_rule_payload(), sample)
+            else:
+                rid = self._selected_rule_id()
+                rule = self._rule_engine.get_rule(rid) if rid else None
+                if rule is None:
+                    msg = self._i18n.tr("rules.select_first")
+                    self.rule_dry_run_result_label.setText(msg)
+                    return False, msg
+                res = self._rule_engine.dry_run_rule(rule, sample)
+            if res.matched:
+                msg = self._i18n.tr(
+                    "rules.studio_dry_run_hit",
+                    rule_id=res.rule_id,
+                    severity=res.severity,
+                    patterns=", ".join(res.matched_patterns),
+                    ms=f"{res.elapsed_ms:.1f}",
+                )
+            else:
+                msg = self._i18n.tr(
+                    "rules.studio_dry_run_miss",
+                    rule_id=res.rule_id,
+                    ms=f"{res.elapsed_ms:.1f}",
+                )
+            self.rule_dry_run_result_label.setText(sanitize_ui_text(msg, max_len=240))
+            return res.matched, msg
+        except RuleValidationError as exc:
+            err = self._i18n.tr("rules.import_error", error=str(exc))
+            self.rule_dry_run_result_label.setText(sanitize_ui_text(err, max_len=240))
+            return False, err
 
     def import_rules_from_path(self, file_path: str | Path) -> tuple[bool, str]:
         try:
@@ -755,7 +998,12 @@ class SettingsDialog(QDialog):
     def _on_llm_backend_changed(self, idx: int) -> None:
         backend = str(self.privacy_backend_combo.itemData(idx) or LLM_BACKEND_LM_STUDIO)
         self._llm_backend = backend
-        self._lm_endpoint = OLLAMA_DEFAULT_URL if backend == LLM_BACKEND_OLLAMA else LM_STUDIO_DEFAULT_URL
+        if backend == LLM_BACKEND_OLLAMA:
+            self._lm_endpoint = OLLAMA_DEFAULT_URL
+        elif backend == LLM_BACKEND_LLAMA_SERVER:
+            self._lm_endpoint = LLAMA_SERVER_DEFAULT_URL
+        else:
+            self._lm_endpoint = LM_STUDIO_DEFAULT_URL
         self.privacy_lm_edit.setText(sanitize_ui_text(self._lm_endpoint, max_len=160))
         if not self._demo_active and self._settings_repo is not None:
             try:
@@ -772,6 +1020,19 @@ class SettingsDialog(QDialog):
         )
         self._tray_preferences = prefs
         self.tray_preferences_changed.emit(prefs)
+
+    def _emit_intel_sync_config(self, *_args) -> None:
+        cfg = ScheduledIntelSyncConfig(
+            enabled=self.intel_sync_enabled_check.isChecked(),
+            interval_minutes=int(self.intel_sync_interval_combo.currentData() or 360),
+        )
+        self.intel_sync_config_changed.emit(cfg)
+
+    def _emit_watchlist_add(self) -> None:
+        raw = self.watchlist_input.text().strip()
+        if raw:
+            self.watchlist_input.clear()
+            self.watchlist_add_requested.emit(raw)
 
     def _on_language_combo_changed(self, idx: int) -> None:
         lang = str(self.language_combo.itemData(idx) or "tr")
@@ -797,6 +1058,7 @@ class SettingsDialog(QDialog):
         lm_endpoint: str | None = None,
         db_path_text: str | None = None,
         rule_engine: CustomRuleEngine | None = None,
+        hardware_profile: Any | None = None,
     ) -> None:
         """Synchronize controls to live controller state without emitting feedback loops."""
         if language is not None:
@@ -882,7 +1144,7 @@ class SettingsDialog(QDialog):
 
         if llm_backend is not None:
             norm = str(llm_backend).strip().lower()
-            if norm in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA}:
+            if norm in {LLM_BACKEND_LM_STUDIO, LLM_BACKEND_OLLAMA, LLM_BACKEND_LLAMA_SERVER}:
                 self._llm_backend = norm
                 self.privacy_backend_combo.blockSignals(True)
                 try:
@@ -895,6 +1157,10 @@ class SettingsDialog(QDialog):
         if lm_endpoint is not None:
             self._lm_endpoint = str(lm_endpoint)
             self.privacy_lm_edit.setText(sanitize_ui_text(self._lm_endpoint, max_len=160))
+
+        if hardware_profile is not None:
+            self._hardware_profile = hardware_profile
+            self._refresh_hardware_profile_label()
 
         if rule_engine is not None:
             self._rule_engine = rule_engine
@@ -912,6 +1178,21 @@ class SettingsDialog(QDialog):
                     db_path_text=self._db_path_text,
                 )
                 self._refresh_rules_table()
+
+    def _refresh_hardware_profile_label(self) -> None:
+        prof = getattr(self, "_hardware_profile", None)
+        if prof is None:
+            self.hardware_profile_label.setText("—")
+            return
+        if isinstance(prof, str):
+            text = prof.strip()
+        else:
+            text = (
+                getattr(prof, "summary_en", "")
+                if self._i18n.language == "en"
+                else getattr(prof, "summary_tr", "")
+            ).strip()
+        self.hardware_profile_label.setText(sanitize_ui_text(text, max_len=240) if text else "—")
 
     def _refresh_sentinel_status(self) -> None:
         key_map = {
@@ -1028,6 +1309,19 @@ class SettingsDialog(QDialog):
         self.rules_toggle_button.setText(escape_qt_mnemonic(i18n.tr("rules.btn_toggle")))
         self.rules_import_button.setText(escape_qt_mnemonic(i18n.tr("rules.btn_import")))
         self.rules_export_button.setText(escape_qt_mnemonic(i18n.tr("rules.btn_export")))
+        self.rule_id_edit.setPlaceholderText(i18n.tr("rules.studio_id_placeholder"))
+        self.rule_title_edit.setPlaceholderText(i18n.tr("rules.studio_title_placeholder"))
+        self.rule_patterns_edit.setPlaceholderText(i18n.tr("rules.studio_patterns_placeholder"))
+        self.rule_save_button.setText(escape_qt_mnemonic(i18n.tr("rules.studio_btn_save")))
+        self.rule_delete_button.setText(escape_qt_mnemonic(i18n.tr("rules.studio_btn_delete")))
+        self.rule_dry_run_input.setPlaceholderText(i18n.tr("rules.studio_dry_run_placeholder"))
+        self.rule_dry_run_button.setText(escape_qt_mnemonic(i18n.tr("rules.studio_btn_dry_run")))
+        self.watchlist_section_label.setText(i18n.tr("watchlist.section_title"))
+        self.watchlist_input.setPlaceholderText(i18n.tr("watchlist.input_placeholder"))
+        self.watchlist_add_button.setText(escape_qt_mnemonic(i18n.tr("watchlist.btn_add")))
+        self.intel_sync_enabled_check.setText(escape_qt_mnemonic(i18n.tr("watchlist.sync_check")))
+        self.intel_sync_interval_label.setText(i18n.tr("watchlist.sync_interval_label"))
+        self.intel_sync_status_label.setText(i18n.tr("watchlist.sync_status_idle"))
         if self._rules_status_is_default:
             self.rules_status_label.setText(i18n.tr("rules.status_ready"))
         self._refresh_rules_table()
@@ -1035,14 +1329,19 @@ class SettingsDialog(QDialog):
         # Cat 2: Local AI & Privacy
         self.privacy_section_label.setText(i18n.tr("settings.privacy_section"))
         self.privacy_backend_label.setText(i18n.tr("settings.privacy_backend_label"))
+        self.hardware_profile_title.setText(i18n.tr("settings.hardware_profile_label"))
+        self._refresh_hardware_profile_label()
         self.privacy_backend_combo.blockSignals(True)
         try:
             lm_idx = self.privacy_backend_combo.findData(LLM_BACKEND_LM_STUDIO)
             ol_idx = self.privacy_backend_combo.findData(LLM_BACKEND_OLLAMA)
+            ls_idx = self.privacy_backend_combo.findData(LLM_BACKEND_LLAMA_SERVER)
             if lm_idx >= 0:
                 self.privacy_backend_combo.setItemText(lm_idx, i18n.tr("settings.privacy_backend_lm_studio"))
             if ol_idx >= 0:
                 self.privacy_backend_combo.setItemText(ol_idx, i18n.tr("settings.privacy_backend_ollama"))
+            if ls_idx >= 0:
+                self.privacy_backend_combo.setItemText(ls_idx, i18n.tr("settings.privacy_backend_llama_server"))
         finally:
             self.privacy_backend_combo.blockSignals(False)
         self.privacy_lm_label.setText(i18n.tr("settings.privacy_lm_label"))
@@ -1057,6 +1356,7 @@ class SettingsDialog(QDialog):
         # Cat 4: How to Use & About
         self.guide_title_label.setText(i18n.tr("guide.title"))
         self.guide_subtitle_label.setText(i18n.tr("guide.subtitle"))
+        self.guide_onboarding_button.setText(escape_qt_mnemonic(i18n.tr("onboarding.btn_reopen")))
         for _card, t_lbl, b_lbl, mod_key in self._guide_cards:
             t_lbl.setText(i18n.tr(f"guide.card_{mod_key}_title"))
             b_lbl.setText(i18n.tr(f"guide.card_{mod_key}_body"))
@@ -1072,6 +1372,7 @@ class SettingsDialog(QDialog):
         self.sentinel_card.apply_theme(tokens)
         self.rules_card.apply_theme(tokens)
         self.rules_table.apply_theme(tokens)
+        self.watchlist_card.apply_theme(tokens)
         self.privacy_card.apply_theme(tokens)
         self.demo_card.apply_theme(tokens)
         self.data_card.apply_theme(tokens)
