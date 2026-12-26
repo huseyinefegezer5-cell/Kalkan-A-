@@ -16,8 +16,8 @@ class TestV150Release(unittest.TestCase):
     """Verify v1.5.0 version alignment, installer metadata, release notes, and SHA-256 checksums."""
 
     def test_v1_5_0_version_installer_and_release_notes_aligned(self) -> None:
-        self.assertTrue(APP_VERSION.startswith(("1.5.", "1.6.")))
-        self.assertTrue(kalkan_ai.__version__.startswith(("1.5.", "1.6.")))
+        self.assertTrue(APP_VERSION.startswith(("1.5.", "1.6.", "2.0.")))
+        self.assertTrue(kalkan_ai.__version__.startswith(("1.5.", "1.6.", "2.0.")))
 
         # Release notes present and document all 4 packages + distribution filenames
         notes_path = PROJECT_ROOT / "docs" / "RELEASE_NOTES_v1.5.0.md"

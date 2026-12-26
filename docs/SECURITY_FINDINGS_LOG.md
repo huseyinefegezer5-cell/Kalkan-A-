@@ -1,6 +1,6 @@
 # KALKAN AI — Sürekli Güvenlik Kapısı Bulguları (SECURITY FINDINGS LOG)
 
-**Son Çalıştırma (UTC):** `2026-12-26T17:00:13Z`  
+**Son Çalıştırma (UTC):** `2026-12-26T18:29:46Z`  
 **Genel Durum:** **PASS**  
 **Özet:** `10` PASS/WARN · `0` FAIL · `0` SKIPPED
 
@@ -10,15 +10,15 @@
 
 | Kapı | Kontrol | Durum | Özet | Süre (ms) |
 |---|---|---|---|---|
-| **S1** | py_compile & shell=True Gate | `PASS` | 256/256 Python files compiled cleanly (0 shell=True) | 946.2 |
-| **S2** | services/ AST & Network/SSRF Gate | `PASS` | 15 service/incident modules verified (0 forbidden imports, 0 DDL, 0 unsafe SSRF/0.0.0.0) | 352.0 |
-| **S3** | except: pass Anti-Pattern Scan | `PASS` | 0 bare `except:` across 159 files (18 advisory `except Exception: pass` tracked) | 321.2 |
-| **S4** | i18n Parity (tr.json == en.json) | `PASS` | 758/758 keys verified (0 missing, 0 empty, 0 placeholder mismatch) | 1.3 |
-| **S5** | Prescan 221/221 & SQLi AST Gate | `PASS` | 221/221 correct (accuracy=1.0000, FPR=0.0000, 0 unsafe SQL) | 1275.2 |
-| **S6** | Targeted Security Regression Tests | `PASS` | Ran 162 tests in 19.231s \| OK | 21669.0 |
-| **S7** | Bandit SAST (Active) | `PASS` | bandit SAST completed on kalkan_ai/ (0 Medium/High issues) | 2513.6 |
-| **S8** | pip-audit & CycloneDX SBOM (Active) | `PASS` | pip-audit 0 actionable CVEs (1 VEX not_affected) · SBOM CycloneDX 1.5 valid (89 components) | 1340.3 |
-| **S9** | Ruff Security (--select S, Active) | `PASS` | ruff --select S completed on kalkan_ai/ & scripts/ (0 security issues) | 76.4 |
+| **S1** | py_compile & shell=True Gate | `PASS` | 261/261 Python files compiled cleanly (0 shell=True) | 960.4 |
+| **S2** | services/ AST & Network/SSRF Gate | `PASS` | 15 service/incident modules verified (0 forbidden imports, 0 DDL, 0 unsafe SSRF/0.0.0.0) | 360.8 |
+| **S3** | except: pass Anti-Pattern Scan | `PASS` | 0 bare `except:` across 161 files (18 advisory `except Exception: pass` tracked) | 346.0 |
+| **S4** | i18n Parity (tr.json == en.json) | `PASS` | 765/765 keys verified (0 missing, 0 empty, 0 placeholder mismatch) | 1.3 |
+| **S5** | Prescan 221/221 & SQLi AST Gate | `PASS` | 221/221 correct (accuracy=1.0000, FPR=0.0000, 0 unsafe SQL) | 1183.7 |
+| **S6** | Targeted Security Regression Tests | `PASS` | Ran 176 tests in 21.236s \| OK | 23658.6 |
+| **S7** | Bandit SAST (Active) | `PASS` | bandit SAST completed on kalkan_ai/ (0 Medium/High issues) | 2498.5 |
+| **S8** | pip-audit & CycloneDX SBOM (Active) | `PASS` | pip-audit 0 actionable CVEs (1 VEX not_affected) · SBOM CycloneDX 1.5 valid (89 components) | 1267.3 |
+| **S9** | Ruff Security (--select S, Active) | `PASS` | ruff --select S completed on kalkan_ai/ & scripts/ (0 security issues) | 72.9 |
 | **S10** | Shield/GGUF Locks & Findings Log | `PASS` | OWASP/GGUF locks active · written to SECURITY_FINDINGS_LOG.md | 0.0 |
 
 ---
@@ -83,3 +83,10 @@
 | **P9C-02** | "Nasıl Kullanılır" Final Cilası & UI Kırmızı Takım Kilidi | `tr.json`/`en.json` rehber metinlerinden eski `v1.5.0`/`v1.7.0` sabitleri temizlendi, v1.7–v1.9 tüm modüller eklendi; `PlainText`/BiDi/980x660/TR↔EN/Açık-Koyu tema/Demo DB izolasyonu `test_pkg9c_ux_polish_and_guide.py` ile kilitlendi | **KAPATILDI** |
 | **P9D-01** | Kalan `except Exception: pass` Son Denetimi & Redaksiyonlu Loglama | Tüm 36 blok denetlendi: `main_window.py` (8), `theme_manager.py` (4), `hardware_probe.py` (2), `i18n_controller.py`, `ui_state.py`, `settings_dialog.py` ve `tray_manager.py` içindeki 18 operasyonel blok `sanitize_exception_for_log()` debug loglamasıyla yamalandı; yalnızca 18 saf teardown/close/callback bloğu kaldı ve AST üst sınır kilidi (`<=18`) konuldu | **KAPATILDI** |
 | **P9D-02** | v1.9.0 RC Final Çapraz Kırmızı Takım (`9A+9B+9C+9D`) & Tüm `S1–S10` Yeşil | ClickFix+BOD 26-04+Birleşik Kanıt Paketi+SBOM uçtan uca zinciri, aktif `S1–S10 PASS`, sessiz hata mandalı ve 7 sayfa + Ayarlar + Onboarding offscreen TR↔EN/Açık-Koyu duman testi `test_pkg9d_v190_rc_final_audit.py` ile kilitlendi | **KAPATILDI** |
+| **P20A-01** | İmzalı/Doğrulanabilir Sürüm Manifesti & Anti-Downgrade Kilidi | `kalkan_ai/core/release_integrity.py` + `scripts/release_manifest.py` ile sabit zamanlı HMAC-SHA256 imza doğrulaması (`hmac.compare_digest`), SemVer sürüm düşürme engeli, BiDi/symlink/path-traversal reddi | **KAPATILDI** |
+| **P20A-02** | Atomik Güncelleme & Otomatik Geri Dönüş Koruması | `AtomicUpgradeTransaction` ile `.kalkan_tmp` + `os.replace()` atomik geçişi, kaynak SHA-256 ön kontrolü ve yarıda kesilme/çökme anında SHA-256 doğrulamalı otomatik geri dönüş | **KAPATILDI** |
+| **P20A-03** | Veri Koruyucu Yükseltme (SQLite/Watchlist/Kurallar/Notlar) & Ayarlar UI | `DataPreservingUpgradeManager` ile SQLite Online Backup + `custom_rules.json` ön yedeği, başarısız migrasyonda otomatik geri yükleme, Demo Modu DB izolasyonu, Ayarlar > Demo & Veri manifest doğrulama kartı ve TR/EN rehber (`test_pkg20a_release_manifest_and_upgrade.py`) | **KAPATILDI** |
+| **P20B-01** | `APP_VERSION = "2.0.0"` Kanonik Sürüm & SBOM Hizalaması | `kalkan_ai/__init__.py`, `main_window.py`, `build_installer.bat`, `installer/KalkanAI.iss`, `installer/version_info.txt`, `case_bundle_exporter.py` ve `docs/SBOM.cdx.json` tek sürüm (`2.0.0`) olarak hizalandı; `release/` altındaki v1.6.0 paketleri korundu | **KAPATILDI** |
+| **P20B-02** | Teknik/Akademik Doküman & "Nasıl Kullanılır" v2.0.0 Son Senkronu | `README.md`, `docs/RELEASE_NOTES_v2.0.0.md`, `docs/AKADEMIK_PROJE_RAPORU.md` (Ek C) ve `tr.json`/`en.json` rehber metinleri v2.0.0 ile senkronlandı; BiDi temizliği ve sürüm düşürme engeli `test_pkg20b_v200_alignment_and_docs.py` ile kilitlendi | **KAPATILDI** |
+| **P20C-01** | `v2.0.0` Final Dağıtım Paketleri & `RELEASE_MANIFEST_v2.0.0.json` | Temiz PyInstaller + Inno Setup 6 derlemesi ile `KalkanAI_Setup_v2.0.0.exe`, `KalkanAI_Portable_v2.0.0.zip`, `SHA256SUMS_v2.0.0.txt` ve `RELEASE_MANIFEST_v2.0.0.json` üretildi ve SHA-256 doğrulandı | **KAPATILDI** |
+| **P20C-02** | Portable ZIP Hijyen, PE `MZ` Başlık & Final `S1–S10` Kapanış Denetimi | `KalkanAI_Portable_v2.0.0.zip` içinde sıfır Zip-Slip, sıfır `.sqlite3`/`.env`/`imap_profile.json` sızıntısı, Setup EXE `MZ` PE başlığı ve `v2.0.0` anti-downgrade kilidi `test_pkg20c_v200_final_release.py` ile doğrulandı | **KAPATILDI** |

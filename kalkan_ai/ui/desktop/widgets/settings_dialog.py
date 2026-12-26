@@ -1,6 +1,7 @@
 """Categorical Settings dialog with 5 sidebar sections & interactive 'How to Use' guide (PAKET 3J)."""
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from kalkan_ai.core.config import (
     OLLAMA_DEFAULT_URL,
 )
 from kalkan_ai.core.i18n import I18nManager
+from kalkan_ai.core.release_integrity import verify_release_manifest
 from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
 from kalkan_ai.endpoint.active_sentinel import ALLOWED_IMAP_INTERVAL_MINUTES, SentinelConfig
 from kalkan_ai.intelligence.scheduled_intel_sync import (
@@ -724,8 +726,89 @@ class SettingsDialog(QDialog):
         self.db_path_edit.setReadOnly(True)
         dt_l.addWidget(self.db_path_edit)
         lay.addWidget(self.data_card)
+
+        # PAKET 2.0A: Offline Release Manifest & Data-Preserving Upgrade Verification Card
+        self.release_verify_card = GlassCard(elevated=True)
+        rv_l = QVBoxLayout(self.release_verify_card)
+        rv_l.setContentsMargins(16, 14, 16, 14)
+        rv_l.setSpacing(8)
+
+        self.release_section_label = QLabel()
+        self.release_section_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.release_section_label.setProperty("role", "section-title")
+        self.release_section_label.setWordWrap(True)
+        rv_l.addWidget(self.release_section_label)
+
+        self.release_desc_label = QLabel()
+        self.release_desc_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.release_desc_label.setProperty("role", "subtitle")
+        self.release_desc_label.setWordWrap(True)
+        rv_l.addWidget(self.release_desc_label)
+
+        rv_row = QHBoxLayout()
+        rv_row.setSpacing(10)
+        self.release_verify_status_label = QLabel()
+        self.release_verify_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.release_verify_status_label.setProperty("role", "caption")
+        self.release_verify_status_label.setWordWrap(True)
+        rv_row.addWidget(self.release_verify_status_label, 1)
+
+        self.verify_release_manifest_btn = QPushButton()
+        self.verify_release_manifest_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.verify_release_manifest_btn.clicked.connect(lambda: self.verify_release_manifest_file())
+        rv_row.addWidget(self.verify_release_manifest_btn)
+        rv_l.addLayout(rv_row)
+        lay.addWidget(self.release_verify_card)
         lay.addStretch(1)
         return page
+
+    def verify_release_manifest_file(
+        self,
+        *,
+        file_path: str | None = None,
+        artifact_dir: str | None = None,
+    ) -> tuple[bool, list[str]]:
+        """Offline verification of a local `RELEASE_MANIFEST.json` and its artifact SHA-256 hashes."""
+        target = file_path
+        if not target:
+            dlg_title = self._i18n.tr("settings.release_dialog_title")
+            picked, _ = QFileDialog.getOpenFileName(self, dlg_title, "", "JSON (*.json)")
+            if not picked:
+                return False, []
+            target = picked
+
+        mpath = Path(target)
+        if not mpath.is_file() or mpath.is_symlink():
+            errs = ["Manifest dosyası okunamadı veya symlink."]
+            self.release_verify_status_label.setText(
+                self._i18n.tr("settings.release_verify_fail", count=1, detail=sanitize_ui_text(errs[0], max_len=140))
+            )
+            return False, errs
+        try:
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            errs = [sanitize_exception_for_log(exc)]
+            self.release_verify_status_label.setText(
+                self._i18n.tr("settings.release_verify_fail", count=1, detail=sanitize_ui_text(errs[0], max_len=140))
+            )
+            return False, errs
+
+        ok, errs = verify_release_manifest(
+            manifest,
+            artifact_dir=Path(artifact_dir) if artifact_dir else mpath.parent,
+        )
+        if ok:
+            ver = sanitize_ui_text(str(manifest.get("version") or ""), max_len=32)
+            cnt = len(manifest.get("artifacts") or ())
+            self.release_verify_status_label.setText(
+                self._i18n.tr("settings.release_verify_ok", version=ver, count=cnt)
+            )
+        else:
+            detail = sanitize_ui_text("; ".join(errs[:2]), max_len=140)
+            self.release_verify_status_label.setText(
+                self._i18n.tr("settings.release_verify_fail", count=len(errs), detail=detail)
+            )
+        return ok, errs
 
     # ------------------------------------------------------------------
     # Category 4: How to Use & About
@@ -1458,6 +1541,11 @@ class SettingsDialog(QDialog):
         self.demo_section_label.setText(i18n.tr("settings.demo_section"))
         self.demo_desc_label.setText(i18n.tr("settings.demo_desc"))
         self.db_path_label.setText(i18n.tr("settings.db_path_label"))
+        self.release_section_label.setText(i18n.tr("settings.release_section"))
+        self.release_desc_label.setText(i18n.tr("settings.release_desc"))
+        self.verify_release_manifest_btn.setText(escape_qt_mnemonic(i18n.tr("settings.release_btn_verify")))
+        if not self.release_verify_status_label.text().strip():
+            self.release_verify_status_label.setText(i18n.tr("settings.release_status_idle"))
 
         # Cat 4: How to Use & About
         self.guide_title_label.setText(i18n.tr("guide.title"))
@@ -1482,6 +1570,7 @@ class SettingsDialog(QDialog):
         self.privacy_card.apply_theme(tokens)
         self.demo_card.apply_theme(tokens)
         self.data_card.apply_theme(tokens)
+        self.release_verify_card.apply_theme(tokens)
         for card, _t, _b, _k in self._guide_cards:
             card.apply_theme(tokens)
         self.category_list.setStyleSheet(

@@ -1,4 +1,4 @@
-﻿KALKAN AI v1.0.2 — YEREL SOC VE OLTALAMA ANALİZ PLATFORMU
+﻿KALKAN AI v2.0.0 — YEREL SOC VE OLTALAMA ANALİZ PLATFORMU
 ==========================================================
 
 Kuruluma başlamadan önce önemli bilgiler:
@@ -15,11 +15,13 @@ Kuruluma başlamadan önce önemli bilgiler:
 
 3. KULLANICI VERİLERİNİZ GÜVENDE KALIR
    SOC veritabanınız (%LOCALAPPDATA%\KalkanAI\soc_logs.sqlite3),
-   yedekleriniz, IMAP profil ayarlarınız ve Windows Kimlik Bilgisi
-   Yöneticisi kayıtlarınız kurulum, güncelleme veya kaldırma sırasında
-   KESİNLİKLE silinmez ve sıfırlanmaz.
+   Watchlist kayıtlarınız, özel Sigma-Lite kurallarınız (custom_rules.json),
+   analist notlarınız, yedekleriniz, IMAP profil ayarlarınız ve Windows
+   Kimlik Bilgisi Yöneticisi kayıtlarınız kurulum, güncelleme veya kaldırma
+   sırasında KESİNLİKLE silinmez ve sıfırlanmaz.
 
 4. ÇEVRİMDIŞI KULLANIM
-   Uygulama kurulumdan hemen sonra LM Studio olmadan da deterministik
-   güvenlik motorlarıyla (oltalama, URL, IOC, e-posta tarama, CVE yerel
-   önbelleği, SOC günlüğü ve salt okunur sistem envanteri) çalışır.
+   Uygulama kurulumdan hemen sonra LM Studio/Ollama/llama-server olmadan da
+   deterministik güvenlik motorlarıyla (oltalama, ClickFix/Unicode, URL,
+   IOC, e-posta tarama, CVE/BOD 26-04 yerel önbelleği, SOC günlüğü ve salt
+   okunur sistem envanteri) çalışır.

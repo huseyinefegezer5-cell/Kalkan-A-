@@ -1,4 +1,4 @@
-# Kalkan AI | Yerel SOC Asistanı
+# Kalkan AI v2.0.0 | Yerel SOC Asistanı
 
 **Gizlilik öncelikli, yerel çalışan (privacy-first, local-first) Windows Siber Güvenlik Operasyon (SOC) uygulaması.** Mesaj ve SOC soru-cevap yapay zekâ analizleri yalnızca cihazınızdaki yerel **LM Studio** sunucusuna (`http://127.0.0.1:1234/v1`) gönderilir; hiçbir bulut LLM servisine otomatik geçiş yapılmaz. Tehdit istihbaratı aramaları yalnızca resmî **NVD API 2.0** ve **CISA KEV** kaynaklarına bağlanır ve yerel SQLite önbelleği sayesinde çevrimdışı sorgulamayı destekler.
 
@@ -35,17 +35,17 @@
 
 Python **3.10+** (Windows 10/11 64-bit) önerilir.
 
-### 1. Windows Kurulum Paketi (`KalkanAI_Setup_v1.0.0.exe` — Son Kullanıcılar İçin Önerilen)
+### 1. Windows Kurulum Paketi (`KalkanAI_Setup_v2.0.0.exe` — Son Kullanıcılar İçin Önerilen)
 
-`release\KalkanAI_Setup_v1.0.0.exe` dosyasına çift tıklayarak Türkçe kurulum sihirbazını izleyin:
+`release\KalkanAI_Setup_v2.0.0.exe` dosyasına çift tıklayarak Türkçe kurulum sihirbazını izleyin:
 
 - **Yönetici yetkisi gerektirmez:** Varsayılan olarak `%LOCALAPPDATA%\Programs\Kalkan AI` altına kurulur (isteğe bağlı olarak tüm kullanıcılar için de kurulabilir).
 - **Kısayollar:** Masaüstü ve Başlat menüsüne Kalkan AI kalkan simgesiyle kısayol eklenir; çift tıklayarak uygulamayı doğrudan açabilirsiniz.
-- **Veri koruma garantisi:** Uygulama güncellendiğinde veya kaldırıldığında yerel SOC veritabanınız (`%LOCALAPPDATA%\KalkanAI\soc_logs.sqlite3`), yedekleriniz, IMAP profil ayarlarınız ve Windows Kimlik Bilgisi Yöneticisi kayıtlarınız **silinmez**.
+- **Veri koruma garantisi:** Uygulama güncellendiğinde veya kaldırıldığında yerel SOC veritabanınız (`%LOCALAPPDATA%\KalkanAI\soc_logs.sqlite3`), Watchlist kayıtlarınız, özel Sigma-Lite kurallarınız (`custom_rules.json`), analist notlarınız, yedekleriniz, IMAP profil ayarlarınız ve Windows Kimlik Bilgisi Yöneticisi kayıtlarınız **silinmez**; başarısız yükseltmelerde atomik geri dönüş koruması devreye girer.
 
-### 2. Portable (Kurulumsuz) Sürüm (`KalkanAI_Portable_v1.0.0.zip`)
+### 2. Portable (Kurulumsuz) Sürüm (`KalkanAI_Portable_v2.0.0.zip`)
 
-`release\KalkanAI_Portable_v1.0.0.zip` arşivini dilediğiniz klasöre çıkarın ve içindeki `Kalkan AI\Kalkan AI.exe` dosyasına çift tıklayın. Kurulum gerektirmez ve aynı yerel veri klasörünü (`%LOCALAPPDATA%\KalkanAI\`) güvenle kullanır.
+`release\KalkanAI_Portable_v2.0.0.zip` arşivini dilediğiniz klasöre çıkarın ve içindeki `Kalkan AI\Kalkan AI.exe` dosyasına çift tıklayın. Kurulum gerektirmez ve aynı yerel veri klasörünü (`%LOCALAPPDATA%\KalkanAI\`) güvenle kullanır.
 
 ### 3. Geliştirici / Kaynak Koddan Hızlı Başlatma
 
@@ -87,13 +87,20 @@ streamlit run app.py
 ```
 
 Üretilen dağıtım çıktıları `release\` klasörüne yazılır:
-- `release\KalkanAI_Setup_v1.0.0.exe`
-- `release\KalkanAI_Portable_v1.0.0.zip`
-- `release\SHA256SUMS.txt`
+- `release\KalkanAI_Setup_v2.0.0.exe`
+- `release\KalkanAI_Portable_v2.0.0.zip`
+- `release\SHA256SUMS_v2.0.0.txt`
+- `docs\SBOM.cdx.json` (CycloneDX 1.5 çevrimdışı yazılım bileşen listesi)
+
+### v2.0.0 Öne Çıkan Yenilikler
+- **Güncel Tehdit Avcılığı & BOD 26-04:** ClickFix (`Win+X`/`Win+R`), NFKC/Kiril/BiDi normalizasyonu, sahte CAPTCHA, EtherHiding, `.vscode/tasks.json` statik tarayıcı, BOD 26-04 3 günlük KEV önceliklendirici ve 5 adımlı yıkıcı olmayan adli triyaj playbook'u.
+- **LLM Öz-Güvenliği & Yerel AI Optimizasyonu:** OWASP ASI01/ASI06 Prompt/RAG Injection kalkanı, `SafeTextView` dış istek kilidi, LLM öncesi PII/API anahtarı maskeleme rozeti, `llama-server` `--mmproj`/GGUF fail-closed kilidi, 8 GB / RTX 4070 VRAM bağlam bütçesi, TTFT ölçümü ve kademeli özetleme.
+- **Korelasyon & Sistem Avcılığı:** Kanıt güvenli çok sinyalli korelasyon (`127.0.0.1`/`localhost` dışlama, O(N²) sınırı), clamping korumalı yanlış alarm kalibrasyonu, salt okunur açık AI portu (`0.0.0.0` Ollama/LM Studio/`llama-server`), infostealer ve zamanlanmış görev / `Run-RunOnce` kalıcılık avcısı.
+- **Birleşik Kanıt Paketi & Güvenli Dağıtım:** STIX 2.1 + zaman çizelgesi + BOD 26-04 triyaj + tek şema `unified_evidence_bundle.json` + `MANIFEST_SHA256.json` çevrimdışı doğrulama, aktif `S1–S10` güvenlik kapıları (`bandit`, `pip-audit`, `ruff --select S`, `hypothesis` fuzzing), imzalı sürüm manifesti ve atomik geri dönüşlü veri koruyucu yükseltme.
 
 ### 7. Yerel LM Studio ve Model Bağımlılığı (İsteğe Bağlı ama Önerilen)
 
-**LM Studio** ve yerel dil modeli ağırlıkları (~6 GB) ayrı lisans ve dosya boyutu nedeniyle `KalkanAI_Setup_v1.0.0.exe` içine dahil değildir. Yapay zekâ destekli derin açıklama ve SOC Asistanı için LM Studio'da **`qwen/qwen3.5-9b`** (veya uyumlu yerel Türkçe/çok dilli bir model) indirip Local Server'ı **`http://127.0.0.1:1234/v1`** adresinde başlatın. LM Studio kurulu veya açık değilken de deterministik ön tarama, URL/IOC çıkarımı, e-posta tarama, çevrimdışı CVE önbelleği, olay yönetimi, salt okunur sistem envanteri ve çevrimdışı SOC Asistanı özeti kesintisiz çalışmaya devam eder.
+**LM Studio** ve yerel dil modeli ağırlıkları (~6 GB) ayrı lisans ve dosya boyutu nedeniyle `KalkanAI_Setup_v2.0.0.exe` içine dahil değildir. Yapay zekâ destekli derin açıklama ve SOC Asistanı için LM Studio'da **`qwen/qwen3.5-9b`** (veya uyumlu yerel Türkçe/çok dilli bir model) indirip Local Server'ı **`http://127.0.0.1:1234/v1`** adresinde başlatın. LM Studio kurulu veya açık değilken de deterministik ön tarama, URL/IOC çıkarımı, e-posta tarama, çevrimdışı CVE önbelleği, olay yönetimi, salt okunur sistem envanteri ve çevrimdışı SOC Asistanı özeti kesintisiz çalışmaya devam eder.
 
 ---
 
@@ -114,10 +121,10 @@ python evaluate_prescan.py
 ## Güvenlik ve Dağıtım Sınırlamaları
 
 - **Salt Gözlemsel / Müdahalesiz Tasarım:** Kalkan AI otomatik engelleme, e-posta silme, dosya karantinası, süreç sonlandırma, servis durdurma veya otomatik yama yükleme yapmaz.
-- **Kod İmzalama (Code Signing) ve Windows SmartScreen:** `KalkanAI_Setup_v1.0.0.exe` ve `Kalkan AI.exe` geliştirici Authenticode sertifikası (EV/OV) ile imzalanmadığından başka bilgisayarlara taşındığında Windows Defender SmartScreen uyarısı gösterebilir. Paket bütünlüğünü doğrulamak için `release\SHA256SUMS.txt` dosyasını PowerShell ile karşılaştırabilirsiniz:
+- **Kod İmzalama (Code Signing) ve Windows SmartScreen:** `KalkanAI_Setup_v2.0.0.exe` ve `Kalkan AI.exe` geliştirici Authenticode sertifikası (EV/OV) ile imzalanmadığından başka bilgisayarlara taşındığında Windows Defender SmartScreen uyarısı gösterebilir. Paket bütünlüğünü doğrulamak için `release\SHA256SUMS_v2.0.0.txt` dosyasını PowerShell ile veya **Ayarlar > Demo & Veri Yönetimi > Sürüm Manifestini Doğrula** üzerinden karşılaştırabilirsiniz:
   ```powershell
-  Get-FileHash .\release\KalkanAI_Setup_v1.0.0.exe -Algorithm SHA256
-  Get-FileHash .\release\KalkanAI_Portable_v1.0.0.zip -Algorithm SHA256
+  Get-FileHash .\release\KalkanAI_Setup_v2.0.0.exe -Algorithm SHA256
+  Get-FileHash .\release\KalkanAI_Portable_v2.0.0.zip -Algorithm SHA256
   ```
 - **NVD / CISA Erişimi:** Canlı CVE senkronizasyonu internet erişimi gerektirir; NVD API hız sınırları (rate limit) için isteğe bağlı `NVD_API_KEY` ortam değişkeni tanımlanabilir.
 - **CPE ve KEV Yorumu:** CISA KEV kaydı ve CPE sürüm eşleştirmesi önceliklendirme içindir; tek başına cihazda kesin zafiyet bulunduğunun kanıtı değildir.
@@ -137,14 +144,15 @@ python evaluate_prescan.py
 # Build standalone Windows distribution (dist\Kalkan AI\Kalkan AI.exe)
 .\build_exe.bat
 
-# Build Windows Installer (KalkanAI_Setup_v1.0.0.exe), Portable ZIP, and SHA256SUMS.txt
+# Build Windows Installer (KalkanAI_Setup_v2.0.0.exe), Portable ZIP, and SHA256SUMS_v2.0.0.txt
 .\build_installer.bat --rebuild-exe
 
 # Web UI
 streamlit run app.py
 
-# Run full isolated test suite & deterministic prescan evaluation
+# Run full isolated test suite, S1-S10 continuous security gate & deterministic prescan evaluation
 $env:QT_QPA_PLATFORM = "offscreen"
-python -m unittest discover -s tests -v
-python evaluate_prescan.py
+py -W error::RuntimeWarning -m unittest discover -s tests -p "test_*.py"
+py scripts/security_gate.py --write-log
+py evaluate_prescan.py
 ```

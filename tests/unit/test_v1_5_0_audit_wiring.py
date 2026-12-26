@@ -43,8 +43,8 @@ class TestV150AuditWiring(unittest.TestCase):
         cleanup_qt_widgets()
 
     def test_end_to_end_v1_5_0_wiring_4f_4e_4h_4g_demo_and_i18n(self) -> None:
-        self.assertTrue(kalkan_ai.__version__.startswith(("1.5.", "1.6.")))
-        self.assertTrue(APP_VERSION.startswith(("1.5.", "1.6.")))
+        self.assertTrue(kalkan_ai.__version__.startswith(("1.5.", "1.6.", "2.0.")))
+        self.assertTrue(APP_VERSION.startswith(("1.5.", "1.6.", "2.0.")))
 
         with tempfile.TemporaryDirectory(prefix="kalkan_v15_wire_") as tmp:
             cfg = AppConfig(data_dir=Path(tmp) / "data")

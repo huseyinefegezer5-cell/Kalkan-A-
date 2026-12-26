@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:f9e9a976-c1f6-5255-8578-a73fd96d406f",
+  "serialNumber": "urn:uuid:f2849c92-3ddc-50ca-b834-bd56185ca184",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-26T15:57:46Z",
+    "timestamp": "2026-12-26T17:29:24Z",
     "tools": [
       {
         "vendor": "Kalkan AI",
@@ -14,9 +14,9 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "pkg:generic/kalkan-ai@1.6.0",
+      "bom-ref": "pkg:generic/kalkan-ai@2.0.0",
       "name": "kalkan-ai",
-      "version": "1.6.0",
+      "version": "2.0.0",
       "description": "Privacy-first, offline-first local SOC desktop platform"
     }
   },
@@ -2366,7 +2366,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/kalkan-ai@1.6.0",
+      "ref": "pkg:generic/kalkan-ai@2.0.0",
       "dependsOn": [
         "pkg:pypi/keyring@25.7.0",
         "pkg:pypi/openai@3.71.0",

@@ -16,8 +16,8 @@ class TestV140Release(unittest.TestCase):
     """Verify v1.4.0 final version alignment, release notes, and SHA-256 package checksums."""
 
     def test_v1_4_0_version_and_release_notes_aligned(self) -> None:
-        self.assertTrue(APP_VERSION.startswith(("1.4.", "1.5.", "1.6.")))
-        self.assertTrue(kalkan_ai.__version__.startswith(("1.4.", "1.5.", "1.6.")))
+        self.assertTrue(APP_VERSION.startswith(("1.4.", "1.5.", "1.6.", "2.0.")))
+        self.assertTrue(kalkan_ai.__version__.startswith(("1.4.", "1.5.", "1.6.", "2.0.")))
 
         notes_path = PROJECT_ROOT / "docs" / "RELEASE_NOTES_v1.4.0.md"
         self.assertTrue(notes_path.exists())

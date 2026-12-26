@@ -140,7 +140,7 @@ _logger = get_logger("kalkan_ai.ui.desktop.main_window")
 _RAW_EXC_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning)):\s*")
 
 APP_USER_MODEL_ID = "KalkanAI.LocalSOC.Desktop"
-APP_VERSION = "1.6.0"
+APP_VERSION = "2.0.0"
 
 
 def _configure_windows_app_id(app_id: str = APP_USER_MODEL_ID) -> bool:

@@ -367,7 +367,7 @@ class CaseBundleExporter:
         unified_payload = {
             "schema_version": UNIFIED_BUNDLE_SCHEMA_VERSION,
             "package_type": "kalkan_unified_offline_evidence_bundle",
-            "kalkan_ai_version": getattr(kalkan_ai, "__version__", "1.6.0"),
+            "kalkan_ai_version": getattr(kalkan_ai, "__version__", "2.0.0"),
             "generated_at": generated_at,
             "lang": norm_lang,
             "incident_id": inc_id,
@@ -397,7 +397,7 @@ class CaseBundleExporter:
             "manifest_version": UNIFIED_BUNDLE_SCHEMA_VERSION,
             "schema_version": UNIFIED_BUNDLE_SCHEMA_VERSION,
             "package_type": "kalkan_unified_offline_evidence_bundle",
-            "kalkan_ai_version": getattr(kalkan_ai, "__version__", "1.6.0"),
+            "kalkan_ai_version": getattr(kalkan_ai, "__version__", "2.0.0"),
             "generated_at": generated_at,
             "lang": norm_lang,
             "incident_id": inc_id,

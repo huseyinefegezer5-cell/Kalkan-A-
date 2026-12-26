@@ -195,3 +195,15 @@ Bu projenin geliştirme ve çalışma zamanı süreçlerinde kullanılan yapay z
 |---|---|---|
 | LM Studio / `qwen/qwen3.5-9b` (Yerel LLM) | Uygulama çalışma zamanında isteğe bağlı Türkçe tehdit açıklaması, CVE özeti ve salt okunur SOC asistanı yanıtları üretmek | Deterministik skor kilidi (`final_score = det_score`), şema doğrulama, uydurma referans reddi ve anlatı düşürme engeli ile sınırlandırılmıştır. |
 | Yapay Zekâ Kodlama Asistanı | Modüler kod geliştirme, güvenlik denetimi, birim/entegrasyon testi yazımı ve teknik rapor taslağı oluşturma | Üretilen tüm değişiklikler yerel Windows PowerShell terminalinde bağımsız olarak `unittest` (302/302), `evaluate_prescan.py` (221/221), `compileall`/`py_compile` (149/149), SHA-256 bütünlük kontrolü (20/20) ve paketleme sonrası Hyper-V Windows 11 sanal makine testleriyle doğrulanmıştır. |
+
+---
+
+## Ek C: v2.0.0 Sürüm Genişletme ve Doğrulama Özeti (`v1.7.0` → `v2.0.0`)
+
+İlk akademik raporun ardından Kalkan AI, `v1.7.0`, `v1.8.0`, `v1.9.0 RC` ve `v2.0.0` paketleriyle kurumsal düzeyde yerel SOC yetenekleri ve sürekli güvenlik kapılarıyla genişletilmiştir:
+
+1. **Güncel Tehdit Avcılığı & BOD 26-04:** NFKC/Kiril/Yunan/BiDi normalizasyonu ile ClickFix (`Win+X`/`Win+R`), `msieXeC.exe`, sahte CAPTCHA, EtherHiding RPC ve salt okunur `.vscode/tasks.json` tarayıcısı; CISA BOD 26-04 3 günlük acil KEV sınıflandırıcısı ve 5 adımlı yıkıcı olmayan adli triyaj playbook'u.
+2. **LLM Öz-Güvenliği & Yerel Orkestrasyon:** OWASP ASI01/ASI06 dolaylı Prompt/RAG Injection kalkanı, `SafeTextView` motor düzeyi dış istek kilidi, LLM öncesi PII/API anahtarı maskeleme rozeti, `llama-server` `--mmproj`/GGUF fail-closed kilidi, 8 GB / RTX 4070 VRAM bağlam bütçesi, TTFT ölçümü ve kademeli özetleme.
+3. **Kanıt Güvenli Korelasyon & Sistem Avcılığı:** `CVE_TEXT_MENTION` / doğrulanmış kanıt ayrımı, loopback (`127.0.0.0/8`, `::1`, `localhost`) dışlama, O(N²) bütçe sınırı, hard-clamped yanlış alarm kalibrasyonu, salt okunur açık AI portu (`0.0.0.0`), infostealer ve zamanlanmış görev / `Run-RunOnce` kalıcılık avcısı.
+4. **Sürekli Güvenlik Kapısı (`S1–S10`), Birleşik Kanıt Paketi & Güvenli Dağıtım:** `hypothesis` sürekli fuzzing, aktif `bandit` (`S7`), `pip-audit` + CycloneDX 1.5 SBOM (`docs/SBOM.cdx.json`, `S8`), `ruff --select S` (`S9`), STIX 2.1 + zaman çizelgesi + BOD 26-04 triyaj + `MANIFEST_SHA256.json` birleşik çevrimdışı kanıt paketi, sabit zamanlı HMAC-SHA256 imzalı sürüm manifesti ve atomik geri dönüşlü veri koruyucu yükseltme.
+5. **Güncel Doğrulama Sonuçları (`v2.0.0`):** `evaluate_prescan.py` **`221/221`** (`FPR=0.0000`), tam TR/EN i18n paritesi **`765/765`**, aktif **`S1–S10` `10/10 PASS`**, sessiz hata denetimi (kritik dizinlerde `0`, toplam `18` saf teardown bloğu) ve **`580+`** otomatik birim/entegrasyon/güvenlik/fuzzing testi `0 FAIL / 0 ERROR / 0 RuntimeWarning` ile doğrulanmıştır.

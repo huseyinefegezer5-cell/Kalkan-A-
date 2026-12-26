@@ -51,6 +51,6 @@
 - [x] `9D` — v1.9.0 RC Final tam test, kalan `except Exception: pass` son denetimi, tüm `S1–S10` yeşil → Canlı QA & `v1.9.0` RC Git Push
 
 ### v2.0.0 — Güvenli Dağıtım & Ana Sürüm (Final `Setup.exe` + `Portable.zip` + `SHA256SUMS`)
-- [ ] `2.0A` — İmzalı/doğrulanabilir sürüm manifesti, atomik güncelleme/geri dönüş koruması & veri koruyucu yükseltme + Mini Red-Team
-- [ ] `2.0B` — `APP_VERSION = "2.0.0"` hizalama, teknik/akademik doküman ve "Nasıl Kullanılır" son senkronu
-- [ ] `2.0C` — Final tam güvenlik denetimi + `KalkanAI_Setup_v2.0.0.exe` / `KalkanAI_Portable_v2.0.0.zip` / `SHA256SUMS_v2.0.0.txt` üretimi → Canlı kurulum QA & `v2.0.0` GitHub Release (bu madde `[x]` olunca bu yol haritası **arşivlenir** ve bir daha kullanılmaz)
+- [x] `2.0A` — İmzalı/doğrulanabilir sürüm manifesti, atomik güncelleme/geri dönüş koruması & veri koruyucu yükseltme + Mini Red-Team
+- [x] `2.0B` — `APP_VERSION = "2.0.0"` hizalama, teknik/akademik doküman ve "Nasıl Kullanılır" son senkronu
+- [x] `2.0C` — Final tam güvenlik denetimi + `KalkanAI_Setup_v2.0.0.exe` / `KalkanAI_Portable_v2.0.0.zip` / `SHA256SUMS_v2.0.0.txt` üretimi → Canlı kurulum QA & `v2.0.0` GitHub Release (bu madde `[x]` olunca bu yol haritası **arşivlenir** ve bir daha kullanılmaz)

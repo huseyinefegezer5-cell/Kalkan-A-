@@ -5,7 +5,7 @@
 ; =============================================================================
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.0"
+  #define MyAppVersion "2.0.0"
 #endif
 #ifndef MyDistDir
   #define MyDistDir "..\dist\Kalkan AI"
@@ -43,11 +43,11 @@ RestartApplications=no
 AppMutex=KalkanAI_Desktop_SingleInstance
 InfoBeforeFile=INFO_BEFORE_TR.txt
 InfoAfterFile=INFO_AFTER_TR.txt
-VersionInfoVersion=1.6.0.0
+VersionInfoVersion=2.0.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Kalkan AI — Yerel SOC ve Oltalama Analiz Platformu Kurulum Sihirbazı
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=1.6.0.0
+VersionInfoProductVersion=2.0.0.0
 VersionInfoProductTextVersion={#MyAppVersion}
 
 [Languages]
