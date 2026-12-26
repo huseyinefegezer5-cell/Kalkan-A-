@@ -44,6 +44,7 @@ class EmailScanPage(QWidget):
         # Page Header
         self.title_label = QLabel("E-posta Tarama (Salt Okunur IMAP)")
         self.title_label.setProperty("role", "page-title")
+        self.title_label.setWordWrap(True)
         root.addWidget(self.title_label)
 
         # Security Info Strip
@@ -174,6 +175,7 @@ class EmailScanPage(QWidget):
         self.status_caption = QLabel("")
         self.status_caption.setTextFormat(Qt.TextFormat.PlainText)
         self.status_caption.setProperty("role", "caption")
+        self.status_caption.setWordWrap(True)
         self.status_caption.hide()
         fc_l.addWidget(self.status_caption)
 

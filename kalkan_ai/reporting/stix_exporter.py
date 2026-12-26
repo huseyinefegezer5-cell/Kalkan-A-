@@ -80,7 +80,7 @@ def format_stix_timestamp(raw: str | datetime | None = None) -> str:
             dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
             dt_utc = dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
             return dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 

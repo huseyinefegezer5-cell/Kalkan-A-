@@ -1,12 +1,16 @@
 """Runtime Light/Dark ThemeManager with persistent preference via existing SettingsRepository."""
 from __future__ import annotations
 
+import logging
 from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
+from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
 from kalkan_ai.database.repositories.settings_repo import SettingsRepository
 from kalkan_ai.ui.desktop.theme.stylesheet import apply_windows_dwm_theme, build_stylesheet
 from kalkan_ai.ui.desktop.theme.tokens import DARK_TOKENS, LIGHT_TOKENS, ThemeMode, ThemeTokens
+
+logger = logging.getLogger(__name__)
 
 THEME_SETTINGS_KEY = "ui_theme"
 _STYLESHEET_CACHE: dict[ThemeMode, str] = {}
@@ -45,8 +49,8 @@ class ThemeManager(QObject):
                     return ThemeMode.DARK
                 if saved == ThemeMode.LIGHT.value:
                     return ThemeMode.LIGHT
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not load theme from settings repo: %s", sanitize_exception_for_log(exc))
             # When an explicit SettingsRepository is bound (app DB or isolated test DB),
             # never leak or inherit global QSettings registry state.
             return ThemeMode.LIGHT
@@ -55,22 +59,22 @@ class ThemeManager(QObject):
             saved_q = str(qsettings.value(THEME_SETTINGS_KEY, "") or "").strip().lower()
             if saved_q == ThemeMode.DARK.value:
                 return ThemeMode.DARK
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not load theme from QSettings: %s", sanitize_exception_for_log(exc))
         return ThemeMode.LIGHT
 
     def _persist_mode(self, mode: ThemeMode) -> None:
         if self._settings_repo is not None:
             try:
                 self._settings_repo.set(THEME_SETTINGS_KEY, mode.value)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not persist theme to settings repo: %s", sanitize_exception_for_log(exc))
             return
         try:
             qsettings = QSettings("KalkanAI", "DesktopUI")
             qsettings.setValue(THEME_SETTINGS_KEY, mode.value)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not persist theme to QSettings: %s", sanitize_exception_for_log(exc))
 
     @property
     def mode(self) -> ThemeMode:

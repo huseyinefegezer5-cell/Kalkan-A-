@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import os
 import py_compile
@@ -588,41 +589,61 @@ def check_s6_security_regression_tests(
     )
 
 
-def _run_optional_tool_check(
+def _resolve_python_tool_cmd(module_name: str, binary_name: str) -> list[str] | None:
+    """Resolve an installed Python CLI tool via `python -m <module>`, Scripts/, or PATH."""
+    if importlib.util.find_spec(module_name) is not None:
+        return [sys.executable, "-m", module_name]
+    scripts_dir = Path(sys.executable).resolve().parent / "Scripts"
+    for suffix in (".exe", ""):
+        cand = scripts_dir / f"{binary_name}{suffix}"
+        if cand.is_file():
+            return [str(cand)]
+    resolved = shutil.which(binary_name)
+    if resolved:
+        return [resolved]
+    return None
+
+
+def _run_required_tool_check(
     *,
     gate_id: str,
     name: str,
+    module_name: str,
     tool_binary: str,
     args: list[str],
     root: Path = PROJECT_ROOT,
+    timeout: int = 120,
+    ok_summary: str | None = None,
 ) -> GateCheckResult:
-    """Run an optional external security tool (`bandit`, `pip-audit`, `ruff`); never crash if absent."""
+    """Run a mandatory active security tool (`bandit`, `pip-audit`, `ruff`); fail closed if absent or failing."""
     t0 = time.monotonic()
-    resolved = shutil.which(tool_binary)
-    if not resolved:
+    cmd_prefix = _resolve_python_tool_cmd(module_name, tool_binary)
+    if not cmd_prefix:
         return GateCheckResult(
             gate_id=gate_id,
             name=name,
-            status="SKIPPED (tool missing)",
-            summary=f"`{tool_binary}` not installed in PATH — skipped gracefully",
+            status="FAIL",
+            summary=f"`{tool_binary}` is required in PAKET 9A+ but not installed",
             duration_ms=(time.monotonic() - t0) * 1000.0,
+            findings=(f"Missing required tool `{tool_binary}` (module `{module_name}`)",),
         )
     try:
         proc = subprocess.run(
-            [resolved, *args],
+            [*cmd_prefix, *args],
             cwd=str(root),
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=timeout,
             shell=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return GateCheckResult(
             gate_id=gate_id,
             name=name,
-            status="WARN",
+            status="FAIL",
             summary=f"`{tool_binary}` execution error: {exc}",
             duration_ms=(time.monotonic() - t0) * 1000.0,
+            findings=(str(exc),),
         )
     elapsed = (time.monotonic() - t0) * 1000.0
     if proc.returncode == 0:
@@ -630,7 +651,7 @@ def _run_optional_tool_check(
             gate_id=gate_id,
             name=name,
             status="PASS",
-            summary=f"`{tool_binary}` completed with 0 issues",
+            summary=ok_summary or f"`{tool_binary}` completed with 0 issues",
             duration_ms=elapsed,
         )
     lines = tuple(
@@ -641,7 +662,7 @@ def _run_optional_tool_check(
     return GateCheckResult(
         gate_id=gate_id,
         name=name,
-        status="WARN",
+        status="FAIL",
         summary=f"`{tool_binary}` reported findings (exit {proc.returncode})",
         duration_ms=elapsed,
         findings=lines,
@@ -649,35 +670,96 @@ def _run_optional_tool_check(
 
 
 def check_s7_bandit(root: Path = PROJECT_ROOT) -> GateCheckResult:
-    """S7: Optional `bandit` Python SAST scan."""
-    return _run_optional_tool_check(
+    """S7: Mandatory active `bandit` Python SAST scan (Medium/High severity)."""
+    args = ["-q", "-r", "kalkan_ai", "-ll"]
+    if (root / "pyproject.toml").is_file():
+        args = ["-q", "-c", "pyproject.toml", "-r", "kalkan_ai", "-ll"]
+    return _run_required_tool_check(
         gate_id="S7",
-        name="Bandit SAST (Optional)",
+        name="Bandit SAST (Active)",
+        module_name="bandit",
         tool_binary="bandit",
-        args=["-q", "-r", "kalkan_ai", "-ll"],
+        args=args,
         root=root,
+        ok_summary="bandit SAST completed on kalkan_ai/ (0 Medium/High issues)",
     )
 
 
 def check_s8_pip_audit(root: Path = PROJECT_ROOT) -> GateCheckResult:
-    """S8: Optional `pip-audit` dependency CVE audit."""
-    return _run_optional_tool_check(
+    """S8: Mandatory active `pip-audit` dependency CVE scan + CycloneDX 1.5 SBOM verification."""
+    t0 = time.monotonic()
+    from scripts import generate_sbom
+
+    # Verify AST reachability guard before applying audited VEX exception
+    args = ["--progress-spinner", "off", "--timeout", "45"]
+    vex_applied = 0
+    for vex in generate_sbom.AUDITED_VEX_ENTRIES:
+        ast_sym = str(vex.get("ast_forbidden_symbol") or "")
+        if not ast_sym or generate_sbom.verify_symbol_not_imported(root, ast_sym):
+            args.extend(["--ignore-vuln", str(vex["id"])])
+            vex_applied += 1
+
+    res = _run_required_tool_check(
         gate_id="S8",
-        name="pip-audit Dependency Scan (Optional)",
+        name="pip-audit & CycloneDX SBOM (Active)",
+        module_name="pip_audit",
         tool_binary="pip-audit",
-        args=["-r", "requirements.txt"],
+        args=args,
         root=root,
+        timeout=120,
+    )
+    if res.status != "PASS":
+        return res
+
+    # Verify on-disk CycloneDX 1.5 SBOM
+    sbom_path = root / "docs" / "SBOM.cdx.json"
+    if not sbom_path.is_file():
+        return GateCheckResult(
+            gate_id="S8",
+            name="pip-audit & CycloneDX SBOM (Active)",
+            status="FAIL",
+            summary="pip-audit passed, but docs/SBOM.cdx.json is missing",
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+            findings=("Missing docs/SBOM.cdx.json — run `py scripts/generate_sbom.py`",),
+        )
+    try:
+        sbom_data = json.loads(sbom_path.read_text(encoding="utf-8"))
+        ok_sbom, sbom_errs = generate_sbom.validate_cyclonedx_sbom(sbom_data)
+    except (OSError, json.JSONDecodeError) as exc:
+        ok_sbom, sbom_errs = False, [f"SBOM read/parse error: {exc}"]
+
+    elapsed = (time.monotonic() - t0) * 1000.0
+    if not ok_sbom:
+        return GateCheckResult(
+            gate_id="S8",
+            name="pip-audit & CycloneDX SBOM (Active)",
+            status="FAIL",
+            summary=f"docs/SBOM.cdx.json failed validation ({len(sbom_errs)} error(s))",
+            duration_ms=elapsed,
+            findings=tuple(sbom_errs[:15]),
+        )
+
+    comp_count = len(sbom_data.get("components") or ())
+    vex_note = f"{vex_applied} VEX not_affected" if vex_applied else "0 VEX"
+    return GateCheckResult(
+        gate_id="S8",
+        name="pip-audit & CycloneDX SBOM (Active)",
+        status="PASS",
+        summary=f"pip-audit 0 actionable CVEs ({vex_note}) · SBOM CycloneDX 1.5 valid ({comp_count} components)",
+        duration_ms=elapsed,
     )
 
 
 def check_s9_ruff(root: Path = PROJECT_ROOT) -> GateCheckResult:
-    """S9: Optional `ruff` security & lint scan."""
-    return _run_optional_tool_check(
+    """S9: Mandatory active `ruff check --select S` security lint scan."""
+    return _run_required_tool_check(
         gate_id="S9",
-        name="Ruff Lint/Security (Optional)",
+        name="Ruff Security (--select S, Active)",
+        module_name="ruff",
         tool_binary="ruff",
-        args=["check", "kalkan_ai", "scripts"],
+        args=["check", "--select", "S", "--ignore", "S110,S603", "kalkan_ai", "scripts"],
         root=root,
+        ok_summary="ruff --select S completed on kalkan_ai/ & scripts/ (0 security issues)",
     )
 
 
@@ -750,6 +832,16 @@ def render_findings_log_markdown(report: SecurityGateReport) -> str:
         "| **P8D-01** | 8B Eğik Çizgi (`/`) & Köşeli IPv6 (`[::]`) Atlatma Yaması | `exposure_persistence_hunter.py` içinde infostealer/kalıcılık yol regex'lerinde eğik çizgi (`/`) desteği (`[\\/]`) ve `classify_listen_bind_address()` içinde `[::]` / `[::ffff:0.0.0.0]` köşeli parantezli IPv6 wildcard tespiti | **KAPATILDI** |",
         "| **P8D-02** | SOC Asistanı EN Fallback & Kalkan Telemetrisi Yaması | `SocAssistant._build_deterministic_fallback()` için tam `lang=\"en\"` deterministik özet paritesi ve çevrimdışı/şema/anlatım koruma geri dönüşlerinde `rag_injection_detected`, `pii_masked_count`, `staged_summarization_used` ve `context_budget_profile` alanlarının korunması | **KAPATILDI** |",
         "| **P8D-03** | v1.8.0 Final Çapraz Kırmızı Takım (`8A+8B+8C+v1.7.0`) & UI Duman Testi | 8B→7C→8C, 8A+7A+7B+Demo DB izolasyonu, 8C+7D fail-closed ve tüm v1.8.0 ekranlarında offscreen TR↔EN + Açık/Koyu tema duman testi `test_pkg8d_v180_final_audit.py` ile kalıcı olarak kilitlendi | **KAPATILDI** |",
+        "| **P9A-01** | `hypothesis` Sürekli Fuzzing + CSV CR & STIX Taşma Yamaları | `prescan`, `clickfix_normalizer`, `custom_rule_engine`, `ioc_importer`, `vscode_tasks_scanner` ve `stix_exporter` fuzzing paketi (`test_pkg9a_fuzzing_and_s7_s9_sbom.py`); Hypothesis tarafından yakalanan `ioc_importer.parse_csv_text()` çıplak `\\r` (`_csv.Error`) çökmesi (`newline=\"\"` + `csv.Error` karantinası) ve `stix_exporter.format_stix_timestamp()` uç ISO-8601 `OverflowError` yaması | **KAPATILDI** |",
+        "| **P9A-02** | S7–S9 Zorunlu Aktif Kapılar (`bandit`, `pip-audit`, `ruff --select S`) | `file_static_analyzer.py` (`usedforsecurity=False`), `main_window.py` (`sha256`), `hardware_probe.py` (`shutil.which` tam yol) ve `benchmark_local_models.py` (`RuntimeError`) yamaları + `pyproject.toml` ile S7/S8/S9 fail-closed aktif `PASS` | **AKTİF** |",
+        "| **P9A-03** | Çevrimdışı CycloneDX 1.5 SBOM & AST Doğrulamalı VEX | `scripts/generate_sbom.py` ile BiDi/symlink/path-traversal korumalı `docs/SBOM.cdx.json` üretimi ve `CVE-2026-137940` (`pillow 13.0.0`, `PIL.ImageMath` AST erişilemezlik kanıtı) VEX kaydı | **AKTİF** |",
+        "| **P9B-01** | Birleşik Çevrimdışı Kanıt Paketi Şeması (`v2.0`) | `CaseBundleExporter` içinde `stix21_bundle.json`, `incident_report.html`, `timeline.json`, `bod2604_triage.json` (5 adımlı adli triyaj), `case_metadata_and_notes.json`, `unified_evidence_bundle.json` ve `MANIFEST_SHA256.json` tek pakette birleştirildi | **KAPATILDI** |",
+        "| **P9B-02** | Arşiv Bütünlüğü, Zip-Bomb & Sır/BiDi Redaksiyon Sertleştirmesi | `verify_case_bundle_zip()` içine üye sayısı (`<=20`), 50 MB Zip-Bomb sınırı, çapraz `unified_evidence_bundle.json` SHA-256 doğrulaması, BiDi/Bearer/URL-secret redaksiyonu ve symlink yazım reddi eklendi | **KAPATILDI** |",
+        "| **P9B-03** | Çevrimdışı Paket Doğrulama UI, TR/EN & Rehber | `AlertsPage` Dışa Aktar menüsüne sade `Kanıt Paketini (.zip) Doğrula` / `Verify Evidence Bundle (.zip)` aksiyonu, BOD 26-04 ilerleme aktarımı, `tr.json == en.json` (`758/758`) ve rehber senkronu (`test_pkg9b_unified_evidence_bundle.py`) | **KAPATILDI** |",
+        "| **P9C-01** | 7 Ana Sayfa + Ayarlar + Onboarding Sıfır Kırpılma & Çift Çerçeve Temizliği | `CveIntelPage` 2 satırlı ferah arama çubuğu, tüm 7 sayfada `wordWrap` başlık/yol koruması (`SocLogsPage` uzun SQLite yolu dahil), `SettingsDialog` (`840x640`) çerçevesiz `NoFrame` kaydırma alanları ve `OnboardingWizardDialog` (`620x400`) kompakt düzeni | **KAPATILDI** |",
+        "| **P9C-02** | \"Nasıl Kullanılır\" Final Cilası & UI Kırmızı Takım Kilidi | `tr.json`/`en.json` rehber metinlerinden eski `v1.5.0`/`v1.7.0` sabitleri temizlendi, v1.7–v1.9 tüm modüller eklendi; `PlainText`/BiDi/980x660/TR↔EN/Açık-Koyu tema/Demo DB izolasyonu `test_pkg9c_ux_polish_and_guide.py` ile kilitlendi | **KAPATILDI** |",
+        "| **P9D-01** | Kalan `except Exception: pass` Son Denetimi & Redaksiyonlu Loglama | Tüm 36 blok denetlendi: `main_window.py` (8), `theme_manager.py` (4), `hardware_probe.py` (2), `i18n_controller.py`, `ui_state.py`, `settings_dialog.py` ve `tray_manager.py` içindeki 18 operasyonel blok `sanitize_exception_for_log()` debug loglamasıyla yamalandı; yalnızca 18 saf teardown/close/callback bloğu kaldı ve AST üst sınır kilidi (`<=18`) konuldu | **KAPATILDI** |",
+        "| **P9D-02** | v1.9.0 RC Final Çapraz Kırmızı Takım (`9A+9B+9C+9D`) & Tüm `S1–S10` Yeşil | ClickFix+BOD 26-04+Birleşik Kanıt Paketi+SBOM uçtan uca zinciri, aktif `S1–S10 PASS`, sessiz hata mandalı ve 7 sayfa + Ayarlar + Onboarding offscreen TR↔EN/Açık-Koyu duman testi `test_pkg9d_v190_rc_final_audit.py` ile kilitlendi | **KAPATILDI** |",
         "",
     ])
     return "\n".join(lines)

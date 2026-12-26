@@ -1,0 +1,30 @@
+# Kalkan AI — Static Security & Lint Configuration (PAKET 9A)
+
+[tool.ruff]
+target-version = "py311"
+exclude = [
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    "release",
+    "installer",
+]
+
+[tool.ruff.lint]
+# S110 (`except Exception: pass`) is tracked in S3 and scheduled for final cleanup in PAKET 9D.
+# S603 (subprocess without shell=True) is enforced by S1 AST gate + explicit allowlists.
+ignore = ["S110", "S603"]
+
+[tool.ruff.lint.per-file-ignores]
+# Parameterized SQL queries using internal allowlisted table/column names & `?` placeholders
+# are strictly verified by S5 `check_raw_sql_ast()` across all of `kalkan_ai/`.
+"kalkan_ai/database/**/*.py" = ["S608"]
+# AST security detector inspects `"0.0.0.0"` literals rather than binding sockets.
+"scripts/security_gate.py" = ["S104"]
+
+[tool.bandit]
+targets = ["kalkan_ai"]
+# B608 parameterized SQL in `kalkan_ai/database/` is verified by S5 `check_raw_sql_ast()`
+# and Ruff S608 remains active on all non-database modules.
+skips = ["B608"]

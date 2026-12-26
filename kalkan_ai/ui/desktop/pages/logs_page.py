@@ -53,6 +53,7 @@ class SocLogsPage(QWidget):
         head_top.setSpacing(8)
         self.title_label = QLabel("SOC Analiz Günlüğü")
         self.title_label.setProperty("role", "page-title")
+        self.title_label.setWordWrap(True)
         head_top.addWidget(self.title_label, 1)
 
         self.csv_btn = QPushButton("CSV Dışa Aktar")
@@ -130,6 +131,7 @@ class SocLogsPage(QWidget):
         self.location_label = QLabel(f"Yerel SQLite veritabanı: {db_path_text}")
         self.location_label.setTextFormat(Qt.TextFormat.PlainText)
         self.location_label.setProperty("role", "caption")
+        self.location_label.setWordWrap(True)
         root.addWidget(self.location_label)
 
     def _tr(self, key: str, default: str = "", **kwargs) -> str:

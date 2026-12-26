@@ -11,6 +11,7 @@ Security & Lifecycle Invariants:
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 import warnings
@@ -332,8 +333,8 @@ class TrayManager(QObject):
             )
             try:
                 self.tray_icon.showMessage(decision.title, decision.message, icon_kind, int(timeout_ms))
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Tray notification display failed: %s", type(exc).__name__)
         self.notification_dispatched.emit(decision)
         return decision
 

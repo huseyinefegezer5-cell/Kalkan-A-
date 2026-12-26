@@ -1,13 +1,17 @@
 """Runtime TR/EN I18nController backed by SettingsRepository with idempotent signal emission."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import warnings
 from PySide6.QtCore import QObject, Signal
 
 from kalkan_ai.core.i18n import DEFAULT_LANGUAGE, I18nManager
+from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
 from kalkan_ai.database.repositories.settings_repo import SettingsRepository
+
+logger = logging.getLogger(__name__)
 
 LANGUAGE_SETTINGS_KEY = "ui_language"
 
@@ -52,8 +56,8 @@ class I18nController(QObject):
             return
         try:
             self._settings_repo.set(LANGUAGE_SETTINGS_KEY, lang)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not persist language setting: %s", sanitize_exception_for_log(exc))
 
     @property
     def i18n(self) -> I18nManager:

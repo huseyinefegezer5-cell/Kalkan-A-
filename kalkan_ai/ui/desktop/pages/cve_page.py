@@ -115,6 +115,7 @@ class CveIntelPage(QWidget):
         col.setSpacing(2)
         self.page_title_label = QLabel("Tehdit İstihbaratı")
         self.page_title_label.setProperty("role", "page-title")
+        self.page_title_label.setWordWrap(True)
         col.addWidget(self.page_title_label)
         self.page_subtitle_label = QLabel(
             "NVD/CISA KEV zafiyetleri, çevrimdışı CSV/STIX 2.1 feed içe aktarımı ve yerel istihbarat kaynak yönetimi."
@@ -158,20 +159,6 @@ class CveIntelPage(QWidget):
         self.keyword_input.returnPressed.connect(lambda: self._emit_search(offline_only=False))
         row.addWidget(self.keyword_input, 1)
 
-        self.latest_check = QCheckBox("Son 30 gün")
-        row.addWidget(self.latest_check)
-
-        self.offline_button = QPushButton("Yerel Önbellekte Ara")
-        self.offline_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.offline_button.clicked.connect(lambda: self._emit_search(offline_only=True))
-        row.addWidget(self.offline_button)
-
-        self.refresh_button = QPushButton("NVD'den Yenile")
-        self.refresh_button.setToolTip("Önbelleği atlayıp NVD API 2.0 üzerinden güncel veriyi çeker")
-        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_button.clicked.connect(self._emit_refresh)
-        row.addWidget(self.refresh_button)
-
         self.search_button = QPushButton("CVE Ara")
         self.search_button.setProperty("variant", "primary")
         self.search_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -179,6 +166,25 @@ class CveIntelPage(QWidget):
         self.search_button.clicked.connect(lambda: self._emit_search(offline_only=False))
         row.addWidget(self.search_button)
         sc_l.addLayout(row)
+
+        # Secondary search options row prevents button clipping at compact desktop widths (1000-1100px)
+        opts_row = QHBoxLayout()
+        opts_row.setSpacing(10)
+        self.latest_check = QCheckBox("Son 30 gün")
+        opts_row.addWidget(self.latest_check)
+
+        self.offline_button = QPushButton("Yerel Önbellekte Ara")
+        self.offline_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.offline_button.clicked.connect(lambda: self._emit_search(offline_only=True))
+        opts_row.addWidget(self.offline_button)
+
+        self.refresh_button = QPushButton("NVD'den Yenile")
+        self.refresh_button.setToolTip("Önbelleği atlayıp NVD API 2.0 üzerinden güncel veriyi çeker")
+        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_button.clicked.connect(self._emit_refresh)
+        opts_row.addWidget(self.refresh_button)
+        opts_row.addStretch(1)
+        sc_l.addLayout(opts_row)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)

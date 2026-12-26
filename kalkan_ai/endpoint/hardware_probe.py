@@ -8,11 +8,17 @@ Security invariants:
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+
+from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
+
+logger = logging.getLogger(__name__)
 
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -54,8 +60,8 @@ def _probe_ram_gb() -> tuple[float, float]:
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 gib = float(1024 ** 3)
                 return round(stat.ullTotalPhys / gib, 2), round(stat.ullAvailPhys / gib, 2)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Windows RAM probe failed: %s", sanitize_exception_for_log(exc))
     # POSIX / fallback via /proc/meminfo
     try:
         if os.path.isfile("/proc/meminfo"):
@@ -69,8 +75,8 @@ def _probe_ram_gb() -> tuple[float, float]:
                         avail_kb = int(line.split()[1])
             if total_kb > 0:
                 return round(total_kb / (1024 ** 2), 2), round(avail_kb / (1024 ** 2), 2)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("POSIX RAM probe failed: %s", sanitize_exception_for_log(exc))
     return 0.0, 0.0
 
 
@@ -87,9 +93,12 @@ def _detect_vendor(gpu_name: str) -> str:
 
 def _probe_nvidia_smi() -> tuple[str, float] | None:
     """Query dedicated NVIDIA GPU name and VRAM (GiB) via read-only `nvidia-smi` (`shell=False`)."""
+    nvidia_smi = shutil.which("nvidia-smi")
+    if not nvidia_smi:
+        return None
     try:
         proc = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            [nvidia_smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -123,10 +132,13 @@ def _probe_windows_cim_gpu() -> tuple[str, float] | None:
     """Fallback read-only GPU query via PowerShell `Get-CimInstance Win32_VideoController` (`shell=False`)."""
     if sys.platform != "win32":
         return None
+    pwsh_bin = shutil.which("powershell")
+    if not pwsh_bin:
+        return None
     try:
         proc = subprocess.run(
             [
-                "powershell",
+                pwsh_bin,
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",

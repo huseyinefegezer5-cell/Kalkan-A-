@@ -30,6 +30,8 @@ _INC_RE = re.compile(r"\bINC-\d{8}-[A-Z0-9]{4,12}\b", re.IGNORECASE)
 _ANL_RE = re.compile(r"\bANL-\d{8}-[A-Z0-9]{4,12}\b", re.IGNORECASE)
 _NORM_DIGITS_RE = re.compile(r"\b\d{2,}\b")
 
+_IPV4_WILDCARD = "0.0.0.0"  # nosec B104  # noqa: S104 (detection keyword, not socket bind)
+
 _HIGH_SIGNAL_KEYWORDS: tuple[str, ...] = (
     "powershell",
     "pwsh",
@@ -61,7 +63,7 @@ _HIGH_SIGNAL_KEYWORDS: tuple[str, ...] = (
     "phish",
     "beacon",
     "c2",
-    "0.0.0.0",
+    _IPV4_WILDCARD,
     "ollama",
     "llama-server",
     "cve-",

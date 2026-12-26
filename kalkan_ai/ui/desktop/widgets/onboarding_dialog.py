@@ -64,7 +64,8 @@ class OnboardingWizardDialog(QDialog):
         )
 
         self.setModal(True)
-        self.resize(560, 360)
+        self.setMinimumSize(580, 380)
+        self.resize(620, 400)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
@@ -73,6 +74,7 @@ class OnboardingWizardDialog(QDialog):
         self.step_indicator_label = QLabel()
         self.step_indicator_label.setTextFormat(Qt.TextFormat.PlainText)
         self.step_indicator_label.setProperty("role", "caption")
+        self.step_indicator_label.setWordWrap(True)
         root.addWidget(self.step_indicator_label)
 
         self.step_stack = QStackedWidget()
@@ -86,6 +88,7 @@ class OnboardingWizardDialog(QDialog):
         self.step0_title = QLabel()
         self.step0_title.setTextFormat(Qt.TextFormat.PlainText)
         self.step0_title.setProperty("role", "section-title")
+        self.step0_title.setWordWrap(True)
         s0_l.addWidget(self.step0_title)
         self.step0_summary = QLabel()
         self.step0_summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -107,6 +110,7 @@ class OnboardingWizardDialog(QDialog):
         self.step1_title = QLabel()
         self.step1_title.setTextFormat(Qt.TextFormat.PlainText)
         self.step1_title.setProperty("role", "section-title")
+        self.step1_title.setWordWrap(True)
         s1_l.addWidget(self.step1_title)
         self.step1_desc = QLabel()
         self.step1_desc.setTextFormat(Qt.TextFormat.PlainText)
@@ -133,6 +137,7 @@ class OnboardingWizardDialog(QDialog):
         self.step2_title = QLabel()
         self.step2_title.setTextFormat(Qt.TextFormat.PlainText)
         self.step2_title.setProperty("role", "section-title")
+        self.step2_title.setWordWrap(True)
         s2_l.addWidget(self.step2_title)
         self.smart_notifications_check = QCheckBox()
         self.smart_notifications_check.setChecked(bool(smart_notifications_enabled))

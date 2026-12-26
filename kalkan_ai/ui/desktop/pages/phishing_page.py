@@ -55,6 +55,7 @@ class PhishingPage(QWidget):
         header_col.setSpacing(4)
         self.title_label = QLabel("Mesaj ve Tehdit Analizi")
         self.title_label.setProperty("role", "display")
+        self.title_label.setWordWrap(True)
         header_col.addWidget(self.title_label)
 
         self.subtitle_label = QLabel(

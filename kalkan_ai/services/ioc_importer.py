@@ -243,7 +243,7 @@ class IocImporter:
             )
         file_sha = hashlib.sha256(raw_bytes).hexdigest()
 
-        reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+        reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff"), newline=""))
         valid: list[NormalizedIocRecord] = []
         quarantined: list[QuarantinedIocRecord] = []
         errors: list[str] = []
@@ -251,54 +251,66 @@ class IocImporter:
         duplicates = 0
         total_seen = 0
 
-        for row_idx, row in enumerate(reader, start=1):
-            total_seen += 1
-            if total_seen > self.max_records:
-                raise IocImportLimitError(
-                    f"CSV kayıt sayısı üst sınırı ({self.max_records}) aşıldı."
-                )
-            if not isinstance(row, dict):
-                continue
-            norm_row = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items()}
-            raw_val = norm_row.get("value") or norm_row.get("indicator") or norm_row.get("ioc") or ""
-            hint_type = norm_row.get("type") or norm_row.get("ioc_type") or ""
-            verdict = _sanitize_metadata_text(norm_row.get("verdict") or "MALICIOUS", max_len=24).upper() or "MALICIOUS"
-            desc = _sanitize_metadata_text(norm_row.get("description") or norm_row.get("summary") or "", max_len=160)
-            raw_tags = norm_row.get("tags") or ""
-            tags = tuple(
-                t for t in (_sanitize_metadata_text(x, max_len=32).lower() for x in re.split(r"[;,|]", raw_tags))
-                if t
-            )[:8]
+        try:
+            row_iter = enumerate(reader, start=1)
+            for row_idx, row in row_iter:
+                total_seen += 1
+                if total_seen > self.max_records:
+                    raise IocImportLimitError(
+                        f"CSV kayıt sayısı üst sınırı ({self.max_records}) aşıldı."
+                    )
+                if not isinstance(row, dict):
+                    continue
+                norm_row = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items()}
+                raw_val = norm_row.get("value") or norm_row.get("indicator") or norm_row.get("ioc") or ""
+                hint_type = norm_row.get("type") or norm_row.get("ioc_type") or ""
+                verdict = _sanitize_metadata_text(norm_row.get("verdict") or "MALICIOUS", max_len=24).upper() or "MALICIOUS"
+                desc = _sanitize_metadata_text(norm_row.get("description") or norm_row.get("summary") or "", max_len=160)
+                raw_tags = norm_row.get("tags") or ""
+                tags = tuple(
+                    t for t in (_sanitize_metadata_text(x, max_len=32).lower() for x in re.split(r"[;,|]", raw_tags))
+                    if t
+                )[:8]
 
-            try:
-                ioc_type, val_norm = normalize_ioc(raw_val, hinted_type=hint_type)
-            except ValueError as exc:
-                reason = str(exc)
-                quarantined.append(
-                    QuarantinedIocRecord(
-                        index=row_idx,
-                        raw_preview=redact_sensitive_preview(raw_val or str(row), max_len=96),
-                        reason=reason,
+                try:
+                    ioc_type, val_norm = normalize_ioc(raw_val, hinted_type=hint_type)
+                except ValueError as exc:
+                    reason = str(exc)
+                    quarantined.append(
+                        QuarantinedIocRecord(
+                            index=row_idx,
+                            raw_preview=redact_sensitive_preview(raw_val or str(row), max_len=96),
+                            reason=reason,
+                        )
+                    )
+                    errors.append(f"Satır {row_idx}: {reason}")
+                    continue
+
+                key = (ioc_type, val_norm)
+                if key in seen_keys:
+                    duplicates += 1
+                    continue
+                seen_keys.add(key)
+                valid.append(
+                    NormalizedIocRecord(
+                        ioc_type=ioc_type,
+                        value_norm=val_norm,
+                        source_format="csv",
+                        verdict=verdict,
+                        description=desc,
+                        tags=tags,
                     )
                 )
-                errors.append(f"Satır {row_idx}: {reason}")
-                continue
-
-            key = (ioc_type, val_norm)
-            if key in seen_keys:
-                duplicates += 1
-                continue
-            seen_keys.add(key)
-            valid.append(
-                NormalizedIocRecord(
-                    ioc_type=ioc_type,
-                    value_norm=val_norm,
-                    source_format="csv",
-                    verdict=verdict,
-                    description=desc,
-                    tags=tags,
+        except csv.Error as exc:
+            reason = f"Geçersiz CSV sözdizimi: {exc}"
+            quarantined.append(
+                QuarantinedIocRecord(
+                    index=max(1, total_seen + 1),
+                    raw_preview=redact_sensitive_preview(csv_text, max_len=96),
+                    reason=reason,
                 )
             )
+            errors.append(reason)
 
         return IocImportResult(
             source_name=source_name,

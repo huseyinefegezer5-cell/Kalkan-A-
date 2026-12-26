@@ -35,6 +35,7 @@ from kalkan_ai.core.config import (
 )
 from kalkan_ai.core.logging import get_logger
 from kalkan_ai.core.sanitization import redact_credentials
+from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
 from kalkan_ai.core.schemas import IncidentStatus, IocType
 from kalkan_ai.database import DatabaseManager, MigrationRunner
 from kalkan_ai.database.migrations import DEFAULT_MIGRATIONS
@@ -816,7 +817,7 @@ class KalkanWindow(QMainWindow):
             elif payload.analysis_id:
                 event_key = f"analysis:{payload.analysis_id}"
             else:
-                msg_sig = hashlib.sha1(
+                msg_sig = hashlib.sha256(
                     f"{payload.source}|{payload.title}|{payload.message}".encode("utf-8", errors="ignore")
                 ).hexdigest()[:12]
                 event_key = f"notif:{payload.source}:{msg_sig}"
@@ -956,8 +957,8 @@ class KalkanWindow(QMainWindow):
                     cve_repo=self.cve_repo,
                 )
                 self.logs_page.set_metrics(metrics_svc.compute_snapshot())
-            except Exception:
-                pass
+            except Exception as exc:
+                self.logger.debug("SOC metrics refresh failed: %s", sanitize_exception_for_log(exc))
 
         # Build Alerts/Incidents view list using canonical SQL status counts
         analysis_by_id = {a["id"]: a["sonuç"] for a in self._analysis_logs_cache}
@@ -1024,8 +1025,8 @@ class KalkanWindow(QMainWindow):
         if hasattr(self, "rag_index") and hasattr(self, "assistant_page"):
             try:
                 self.assistant_page.set_rag_stats(self.rag_index.get_stats().to_dict())
-            except Exception:
-                pass
+            except Exception as exc:
+                self.logger.debug("RAG stats refresh failed: %s", sanitize_exception_for_log(exc))
 
     # ------------------------------------------------------------------
     # LM Studio Status (Isolated from Toasts)
@@ -1205,8 +1206,8 @@ class KalkanWindow(QMainWindow):
                 self.email_page.imap_user.text(),
                 service_name=self.config.keyring_service,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            self.logger.debug("IMAP profile delete cleanup failed: %s", sanitize_exception_for_log(exc))
         self.email_page.imap_password.clear()
         self.email_page.imap_save_check.setChecked(False)
         self.email_page.append_line(f"[{datetime.now().strftime('%H:%M:%S')}] Kayıtlı IMAP bilgileri ve şifre silindi.")
@@ -1538,8 +1539,8 @@ class KalkanWindow(QMainWindow):
                         snippet=f"[{updated.case_status}/{updated.case_priority}] {updated.summary}",
                         updated_at=updated.case_updated_at or updated.updated_at,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.logger.debug("RAG incident upsert failed: %s", sanitize_exception_for_log(exc))
             self._reload_all_views()
             self._load_incident_evidence_and_audit(incident_id)
             self.show_toast(self.i18n_controller.tr("case.toast_updated"), level="success")
@@ -1564,8 +1565,8 @@ class KalkanWindow(QMainWindow):
                             snippet=f"{n['author']}: {n['body']}",
                             updated_at=str(n.get("updated_at") or n.get("created_at") or ""),
                         )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.logger.debug("RAG note upsert failed: %s", sanitize_exception_for_log(exc))
             self._reload_all_views()
             self._load_incident_evidence_and_audit(incident_id)
             self.show_toast(self.i18n_controller.tr("case.toast_note_added"), level="success")
@@ -1581,8 +1582,8 @@ class KalkanWindow(QMainWindow):
                 if hasattr(self, "rag_index"):
                     try:
                         self.rag_index.delete_document("analyst_note", f"{incident_id}#NOTE-{int(note_id)}")
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        self.logger.debug("RAG note delete failed: %s", sanitize_exception_for_log(exc))
                 self._reload_all_views()
                 self._load_incident_evidence_and_audit(incident_id)
                 self.show_toast(self.i18n_controller.tr("case.toast_note_deleted"), level="info")
@@ -2135,8 +2136,8 @@ class KalkanWindow(QMainWindow):
             try:
                 stats = self.rag_index.rebuild_index().to_dict()
                 self.assistant_page.set_rag_stats(stats)
-            except Exception:
-                pass
+            except Exception as exc:
+                self.logger.debug("RAG rebuild after clear failed: %s", sanitize_exception_for_log(exc))
         self._reload_all_views()
         self.show_toast("Yerel operasyonel kayıtlar temizlendi (beyaz liste korundu).", level="info")
 
@@ -2203,8 +2204,8 @@ class KalkanWindow(QMainWindow):
             if use_rag and hasattr(self, "rag_index"):
                 try:
                     self.assistant_page.set_rag_stats(self.rag_index.get_stats().to_dict())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.logger.debug("RAG stats refresh after ask failed: %s", sanitize_exception_for_log(exc))
             fb = getattr(answer, "fallback_reason_type", "")
             raw_backend = str(getattr(self.llm_client, "backend", "")).lower() if hasattr(self, "llm_client") else ""
             if raw_backend == LLM_BACKEND_OLLAMA:

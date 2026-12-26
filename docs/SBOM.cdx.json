@@ -1,0 +1,2399 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:f9e9a976-c1f6-5255-8578-a73fd96d406f",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-26T15:57:46Z",
+    "tools": [
+      {
+        "vendor": "Kalkan AI",
+        "name": "kalkan-sbom-generator",
+        "version": "1.0.0"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:generic/kalkan-ai@1.6.0",
+      "name": "kalkan-ai",
+      "version": "1.6.0",
+      "description": "Privacy-first, offline-first local SOC desktop platform"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/altair@6.4.0",
+      "name": "altair",
+      "version": "6.4.0",
+      "purl": "pkg:pypi/altair@6.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "09e9fcf8c9d9c635084eb5de60770c9696c29fd24ff054006c5c0860211eafd1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/altgraph@0.17.5",
+      "name": "altgraph",
+      "version": "0.17.5",
+      "purl": "pkg:pypi/altgraph@0.17.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dc60641dba229a3aef09f764f562c38d908b930c92615af2e626af31d6ff19b5"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/annotated-types@0.8.0",
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "purl": "pkg:pypi/annotated-types@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "614985b278f601b8ef863f82783b991cc3ada4b89f592eb71c7c48c5f2ef2298"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/anyio@4.16.0",
+      "name": "anyio",
+      "version": "4.16.0",
+      "purl": "pkg:pypi/anyio@4.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b184ac9cd097e2bb7f90d42799346cc91c276095d000d95d7f7ddd407d0c887e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/attrs@26.1.0",
+      "name": "attrs",
+      "version": "26.1.0",
+      "purl": "pkg:pypi/attrs@26.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4cd40e690f23bf37cbcad34efd6758e062df1df07c86833f7e3ce95bf1fa38cc"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/bandit@1.9.4",
+      "name": "bandit",
+      "version": "1.9.4",
+      "purl": "pkg:pypi/bandit@1.9.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a5cffbefaf54c51418e19cf5765ded49af20b27a25b8eb440f21d9db50c9ce9a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/boolean-py@5.0",
+      "name": "boolean-py",
+      "version": "5.0",
+      "purl": "pkg:pypi/boolean-py@5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9e43aeae17a73073abee61deb5fb267dfdf0eeb67d6e3123270b52aac5ed87fa"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-2-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cachecontrol@0.15.0",
+      "name": "cachecontrol",
+      "version": "0.15.0",
+      "purl": "pkg:pypi/cachecontrol@0.15.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fc7b422b96e3af8f1b75494ac2a91ae69c1ca131e9207b86822df291ddbfba94"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/certifi@2026.11.20",
+      "name": "certifi",
+      "version": "2026.11.20",
+      "purl": "pkg:pypi/certifi@2026.11.20",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "940f90089b8c6f2bbd0fa6e93a66634289853a5bc1453e9f9b88ae53859a2553"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MPL-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/charset-normalizer@3.5.3",
+      "name": "charset-normalizer",
+      "version": "3.5.3",
+      "purl": "pkg:pypi/charset-normalizer@3.5.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e2670ffc491022ebfae4daab957be0b54fdde29dabbdfea1e104c58d664f98e3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/click@8.5.1",
+      "name": "click",
+      "version": "8.5.1",
+      "purl": "pkg:pypi/click@8.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "63d23e734a4c63191d956c85a399291729141377c9af847dcd2b4b450e0b81cc"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/colorama@0.4.6",
+      "name": "colorama",
+      "version": "0.4.6",
+      "purl": "pkg:pypi/colorama@0.4.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cyclonedx-python-lib@11.14.0",
+      "name": "cyclonedx-python-lib",
+      "version": "11.14.0",
+      "purl": "pkg:pypi/cyclonedx-python-lib@11.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "376fd7bd6151eae0d262cbd0d7017a131e367c6a9297876010f82ed2e4bc8795"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/defusedxml@0.7.1",
+      "name": "defusedxml",
+      "version": "0.7.1",
+      "purl": "pkg:pypi/defusedxml@0.7.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "369d3cef64870daf849fba711cb8d05a7efe3c8d9ab0f763adc34079fe378bb1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "PSFL"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/filelock@4.7.0",
+      "name": "filelock",
+      "version": "4.7.0",
+      "purl": "pkg:pypi/filelock@4.7.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a8416d1474eaa52640d6972ffddee54f4963c03ab5f1593894b426b4f3165985"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/h11@0.16.0",
+      "name": "h11",
+      "version": "0.16.0",
+      "purl": "pkg:pypi/h11@0.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "28f326098ac09fcba79b8f180f96087c841fe2456215cb7b872a9c7d5cd19d64"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/httpcore2@2.18.1",
+      "name": "httpcore2",
+      "version": "2.18.1",
+      "purl": "pkg:pypi/httpcore2@2.18.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a7c50e830e5af756d2667d840e6ed4af0b39a3db636d0b25f5bc5950f9be16c4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/httpx2@2.18.1",
+      "name": "httpx2",
+      "version": "2.18.1",
+      "purl": "pkg:pypi/httpx2@2.18.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "216df11f352e603521da35ddf5d1c46964d808cccb0230c187172656d1ad03c9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/hypothesis@6.179.0",
+      "name": "hypothesis",
+      "version": "6.179.0",
+      "purl": "pkg:pypi/hypothesis@6.179.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "04f1a241b09a5dca2948b64892c42f600fd8eb0f587b707eac381f7bab74a6c6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MPL-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/idna@3.22",
+      "name": "idna",
+      "version": "3.22",
+      "purl": "pkg:pypi/idna@3.22",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd6f4b1f0b35d68da5da0e00fafbc5880c3624709bc4cf77759b34e3608e0416"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/itsdangerous@2.2.0",
+      "name": "itsdangerous",
+      "version": "2.2.0",
+      "purl": "pkg:pypi/itsdangerous@2.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d2b934fb56708a1b94e439f0255c0f5a8108e3258ec827b18a1dc9c991db9611"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jaraco-classes@3.4.0",
+      "name": "jaraco-classes",
+      "version": "3.4.0",
+      "purl": "pkg:pypi/jaraco-classes@3.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2e6b102232edd45ae1bb8a6b4091fd40cf3201a6bb6fd4bc97c5e8cd765a44b8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jaraco-context@6.1.2",
+      "name": "jaraco-context",
+      "version": "6.1.2",
+      "purl": "pkg:pypi/jaraco-context@6.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f1b65b60aea229af54e09b17ae0036cf048fe4a6161fa2e7966a8ea5c2321491"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jaraco-functools@4.6.0",
+      "name": "jaraco-functools",
+      "version": "4.6.0",
+      "purl": "pkg:pypi/jaraco-functools@4.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6ed3cae5b8eef084c3c7b2385a0a8ac4c8155ab7c729212bea099bee69d5bd6c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jinja2@3.1.6",
+      "name": "jinja2",
+      "version": "3.1.6",
+      "purl": "pkg:pypi/jinja2@3.1.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jiter@0.19.0",
+      "name": "jiter",
+      "version": "0.19.0",
+      "purl": "pkg:pypi/jiter@0.19.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a22290eab5db80d7ae66777f5bf3c994f0d8e5da30c21efee8d1ba4472309a87"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jsonschema@4.26.0",
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "purl": "pkg:pypi/jsonschema@4.26.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "05b189866ca98a96da3934bf6b83687ced3ff85325273b77e16b705f6d8b26d2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "purl": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "35abd41757f32b4ea24756920ded47b70173d77cbc052a5a6d3ab583b2e8d89d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/keyring@25.7.0",
+      "name": "keyring",
+      "version": "25.7.0",
+      "purl": "pkg:pypi/keyring@25.7.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bd54de98fede6dc3e1f3cd89b4e37c95d8842a523bdbb9e52ab40edff1837163"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "keyring>=25.0"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/license-expression@30.4.4",
+      "name": "license-expression",
+      "version": "30.4.4",
+      "purl": "pkg:pypi/license-expression@30.4.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1f8fc95adb7c2fead6d6b52cc2da09d4177b24bfac067f7a4dbdc666e72495fb"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/markdown-it-py@4.4.0",
+      "name": "markdown-it-py",
+      "version": "4.4.0",
+      "purl": "pkg:pypi/markdown-it-py@4.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6d6998affd79e1e66d2f9c625bdaecd16dd1092ac3d415420bafc7a2ce981761"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/markupsafe@3.0.4",
+      "name": "markupsafe",
+      "version": "3.0.4",
+      "purl": "pkg:pypi/markupsafe@3.0.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "66767d76388ece15d49d50dafb655891ef5d868715e7128e7f7d737a70b353c4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/mdurl@0.1.2",
+      "name": "mdurl",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/mdurl@0.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b53b29d48f499367053fda3c81e7ce27d2558380ebbf83e66023b02eb7ddd25d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/more-itertools@11.2.1",
+      "name": "more-itertools",
+      "version": "11.2.1",
+      "purl": "pkg:pypi/more-itertools@11.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8c558bfab61818450e78db4018281f8f7b22115e681cd53ae1d9d4931be54f15"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/msgpack@1.2.4",
+      "name": "msgpack",
+      "version": "1.2.4",
+      "purl": "pkg:pypi/msgpack@1.2.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "40c51f2c740b8ff4707b6745cb872cf1bb9a577032ffe30969761038a4e5e563"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/narwhals@2.31.0",
+      "name": "narwhals",
+      "version": "2.31.0",
+      "purl": "pkg:pypi/narwhals@2.31.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "57f9962cd6805b6a9a586f35f01539040368df5064663327d51bb047a90089d3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/numpy@2.5.5",
+      "name": "numpy",
+      "version": "2.5.5",
+      "purl": "pkg:pypi/numpy@2.5.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b184c8d5951f32a8b8b080ff80744e0b80523783061402446a5dcaf52dc40bff"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/openai@3.71.0",
+      "name": "openai",
+      "version": "3.71.0",
+      "purl": "pkg:pypi/openai@3.71.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8cd2b8cd0b90d1bd4bca4d411f25ad2bd974bb4e24837d46b155fe2d73a8ff8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "openai>=1.40"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/packageurl-python@0.17.6",
+      "name": "packageurl-python",
+      "version": "0.17.6",
+      "purl": "pkg:pypi/packageurl-python@0.17.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f7b3575011c7bd1a1375919e1ecd1258ad4541c6e757c77ff55ba06e3035ec94"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/packaging@26.4",
+      "name": "packaging",
+      "version": "26.4",
+      "purl": "pkg:pypi/packaging@26.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f2fe7a3440ed0e67f703ec9cf0275c9f9b27be0eae3844258606caa7b0c56d62"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0 OR BSD-2-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pandas@3.1.2",
+      "name": "pandas",
+      "version": "3.1.2",
+      "purl": "pkg:pypi/pandas@3.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "463b38570e8d529533e710e4026aba73a541a3a40a3edbbad31a6c68a30f0e49"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "pandas>=2.0"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pefile@2024.8.26",
+      "name": "pefile",
+      "version": "2024.8.26",
+      "purl": "pkg:pypi/pefile@2024.8.26",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8ad83a5f8659e8da6eeaabf2dafa0eebb8c05832a3def16a5db4dd0d52e72474"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@13.0.0",
+      "name": "pillow",
+      "version": "13.0.0",
+      "purl": "pkg:pypi/pillow@13.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dba7fdfe24e302f46bae562f55d66cc367c0618abae9894a1ebec93dc8f0e511"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT-CMU"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pip@26.2.1",
+      "name": "pip",
+      "version": "26.2.1",
+      "purl": "pkg:pypi/pip@26.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a561005822841f2c45f442f6c7a7505172c8c376c9fe274d876c8ac912968cb"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pip-api@0.0.35",
+      "name": "pip-api",
+      "version": "0.0.35",
+      "purl": "pkg:pypi/pip-api@0.0.35",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9884da12db9dd1e7d25e1618528bf5e5518ab7e3114698a57c362e3a4c9c6395"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License Version 2.0, January 2004 https://www.apache.org/licenses/ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AN"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pip-audit@2.10.1",
+      "name": "pip-audit",
+      "version": "2.10.1",
+      "purl": "pkg:pypi/pip-audit@2.10.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1f06472185a91042bc510b1b2afd2f08fdb14482729b02f4d9ac21a10f547ba4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache Software License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pip-requirements-parser@32.0.1",
+      "name": "pip-requirements-parser",
+      "version": "32.0.1",
+      "purl": "pkg:pypi/pip-requirements-parser@32.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e21f49c644814ff1bba064a641768f2f534c806cff523e2403652793794ab46d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/platformdirs@4.16.0",
+      "name": "platformdirs",
+      "version": "4.16.0",
+      "purl": "pkg:pypi/platformdirs@4.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b1f221553bbeaecae79f06683c0b08856685899a455aa09d6ba70b3ac973936"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/protobuf@7.37.0",
+      "name": "protobuf",
+      "version": "7.37.0",
+      "purl": "pkg:pypi/protobuf@7.37.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8737ea2ea3c167b1dd45db9115add4a1c9955481f160bd6797dbed136b479162"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/py-serializable@2.2.0",
+      "name": "py-serializable",
+      "version": "2.2.0",
+      "purl": "pkg:pypi/py-serializable@2.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8f99629ce4dbc99038550aa00d568a129c3db2f7b9c06ab3b588b2aafff6cc94"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyarrow@26.0.1",
+      "name": "pyarrow",
+      "version": "26.0.1",
+      "purl": "pkg:pypi/pyarrow@26.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "266e9de74290f2dae9851af87d34a1fbb727e238615af836aebd82a1b0bb2d1a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydantic@2.14.4",
+      "name": "pydantic",
+      "version": "2.14.4",
+      "purl": "pkg:pypi/pydantic@2.14.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8f5e54d1880bfcdd9a002ae23f584484f73347b8e67b9c0697fd2a450dc2baae"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "pydantic>=2.7"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydantic-core@2.50.5",
+      "name": "pydantic-core",
+      "version": "2.50.5",
+      "purl": "pkg:pypi/pydantic-core@2.50.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e2974df53f117ed0aa9af6b0ca3de6ee75ec50e774cf8a7499c8f80eaca07b75"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydeck@0.9.4",
+      "name": "pydeck",
+      "version": "0.9.4",
+      "purl": "pkg:pypi/pydeck@0.9.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e26282b5379ab2e05ba47696f6916230a061f39737805de08e2ff358f9401046"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License 2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pygments@2.21.1",
+      "name": "pygments",
+      "version": "2.21.1",
+      "purl": "pkg:pypi/pygments@2.21.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8246351f9f81c8f9e122e8e253d87f5710533b442d3f24e22d06ab2aacc230f7"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-2-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyinstaller@6.22.3",
+      "name": "pyinstaller",
+      "version": "6.22.3",
+      "purl": "pkg:pypi/pyinstaller@6.22.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2991d3dcd53fe9966b8c16586322a7f9bbc564dd4752c190bd4fe8d6747f7046"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (inclu"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyinstaller-hooks-contrib@2026.11",
+      "name": "pyinstaller-hooks-contrib",
+      "version": "2026.11",
+      "purl": "pkg:pypi/pyinstaller-hooks-contrib@2026.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "043a75d7b701a2a22b7d4ff460d7e0a58a51be690c8f1ca97e6bbb8b28564b44"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache Software License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyparsing@3.3.4",
+      "name": "pyparsing",
+      "version": "3.3.4",
+      "purl": "pkg:pypi/pyparsing@3.3.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "63e3aa96000e8ef1e993ec5b54aaa63b389b6db12d1a7d7c1dac660a7dfdb504"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyside6@6.12.1",
+      "name": "pyside6",
+      "version": "6.12.1",
+      "purl": "pkg:pypi/pyside6@6.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d902a41915e09e2fcf8d7fe49607b495723c8547b03b05d1985e211a8994dd1a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "pyside6>=6.7"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyside6-addons@6.12.1",
+      "name": "pyside6-addons",
+      "version": "6.12.1",
+      "purl": "pkg:pypi/pyside6-addons@6.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "db0539e8585a4588c559348682b9da3da2bba02e84e9910f74695febfa821579"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyside6-essentials@6.12.1",
+      "name": "pyside6-essentials",
+      "version": "6.12.1",
+      "purl": "pkg:pypi/pyside6-essentials@6.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "faf121bc06e782a5c5d25c98cecea9ca1f214647055200d5ff35381ef7cc0cca"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyside6-pdf@6.12.1.140",
+      "name": "pyside6-pdf",
+      "version": "6.12.1.140",
+      "purl": "pkg:pypi/pyside6-pdf@6.12.1.140",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "39d81bd7b7daf45756323a5ca8bb5d0a7693df10b946ea2ccd9aa398fd95b0b2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyside6-webengine@6.12.1.140",
+      "name": "pyside6-webengine",
+      "version": "6.12.1.140",
+      "purl": "pkg:pypi/pyside6-webengine@6.12.1.140",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5a38db53420be9d3bb7d914e3f0e6e7fc9b7fa592bfc525975ab0c0209bc0ab3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-dateutil@4.0.0",
+      "name": "python-dateutil",
+      "version": "4.0.0",
+      "purl": "pkg:pypi/python-dateutil@4.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "39adffb0c736bb6b6839f89fd158bb9b9ad54a3a795e0ea2ea53e79e1f821907"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-multipart@0.0.34",
+      "name": "python-multipart",
+      "version": "0.0.34",
+      "purl": "pkg:pypi/python-multipart@0.0.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ae5098b90f36f21872617324c84a25d7d8b44426810d0e3edcd16bea35bff31"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pywin32-ctypes@0.2.3",
+      "name": "pywin32-ctypes",
+      "version": "0.2.3",
+      "purl": "pkg:pypi/pywin32-ctypes@0.2.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1e3767d3faff4d5b9c347160883831098d1f25acf4306b02c9acdcc6bfb5883b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyyaml@6.0.5",
+      "name": "pyyaml",
+      "version": "6.0.5",
+      "purl": "pkg:pypi/pyyaml@6.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a1784fe204710a47f24ede2e0416a0a809f65d254aa8ed3b21cd125cbab5164a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/referencing@0.37.0",
+      "name": "referencing",
+      "version": "0.37.0",
+      "purl": "pkg:pypi/referencing@0.37.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c93b00e6ab1524fd60848376604c189a114374776475c25a31d57be47b29de6a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/requests@2.34.2",
+      "name": "requests",
+      "version": "2.34.2",
+      "purl": "pkg:pypi/requests@2.34.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8c384ba3e979480faae2859d3c5e6c1276dd2c3616e322e124d52c8cfc556f27"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "requests>=2.32"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/rich@15.0.0",
+      "name": "rich",
+      "version": "15.0.0",
+      "purl": "pkg:pypi/rich@15.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fad34fc603fac4481bf81f8dd629492fc302c0ec31909c86644751512afb2e3b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/rpds-py@2026.9.1",
+      "name": "rpds-py",
+      "version": "2026.9.1",
+      "purl": "pkg:pypi/rpds-py@2026.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5d72dca2e387c8d2b4180b68ee87c15b64751e059100a6db58891ec9995445c3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/ruff@0.17.8",
+      "name": "ruff",
+      "version": "0.17.8",
+      "purl": "pkg:pypi/ruff@0.17.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "59311f8665d2121e807d36d0fe38f6e81fd9006941d2a6caf519ddb266b53f44"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/setuptools@84.2.1",
+      "name": "setuptools",
+      "version": "84.2.1",
+      "purl": "pkg:pypi/setuptools@84.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "24939b84ead30ff4581918c8d5a95aafd377f6a8afc61f30ea18358a8786bfa4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/shiboken6@6.12.1",
+      "name": "shiboken6",
+      "version": "6.12.1",
+      "purl": "pkg:pypi/shiboken6@6.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "728f4354b3d9db6892e19e7b4b82e53f5e1fa5ccdc250827795853caaec9b126"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/sniffio@1.3.1",
+      "name": "sniffio",
+      "version": "1.3.1",
+      "purl": "pkg:pypi/sniffio@1.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e87e83bd780638c08d4ae02ba8c36a89c6b55e2ea910d441aa20ad0b30e51fb6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/sortedcontainers@2.4.0",
+      "name": "sortedcontainers",
+      "version": "2.4.0",
+      "purl": "pkg:pypi/sortedcontainers@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eedf115109e215001e904da0882851beae50b03c0b0161a8b9e74b7cfd679473"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache 2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/starlette@1.10.0",
+      "name": "starlette",
+      "version": "1.10.0",
+      "purl": "pkg:pypi/starlette@1.10.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "82f72dde2c5c3c55d45d9461adce5e30973481f7f3e10b59e497bbc5b8abf598"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/stevedore@5.10.0",
+      "name": "stevedore",
+      "version": "5.10.0",
+      "purl": "pkg:pypi/stevedore@5.10.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ff758cc7c759a7047a7bf8e2dfbeacfc4cfe221752d5e8985b36d21f253adb4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/streamlit@1.68.0",
+      "name": "streamlit",
+      "version": "1.68.0",
+      "purl": "pkg:pypi/streamlit@1.68.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d0b953e51ef17e4098fbe6b84c95a52829fcb734b956a0974efc2a1209850fb0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "direct"
+        },
+        {
+          "name": "kalkan:requirement_spec",
+          "value": "streamlit>=1.36"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/tomli@2.5.0",
+      "name": "tomli",
+      "version": "2.5.0",
+      "purl": "pkg:pypi/tomli@2.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d7d3b46cb99dac60216978cebca446f9ec3a21fd3e1f9650086a2e373654e27"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/tomli-w@1.2.0",
+      "name": "tomli-w",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/tomli-w@1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "66e81ac2e41775b5ebddcfbb9f4ae77158e4c5739fd52d231e14f2fffda9c8de"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/truststore@0.10.5",
+      "name": "truststore",
+      "version": "0.10.5",
+      "purl": "pkg:pypi/truststore@0.10.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fd496f290853214e630d96f7163d2dd916f84ebe634b58aa827d6853e8f8610"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/typing-extensions@4.16.0",
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "purl": "pkg:pypi/typing-extensions@4.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b05084ca1d50879865178d9fff9fabeab61bdfb1f361bfbde95421ffc8f9be46"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "PSF-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/typing-inspection@0.4.5",
+      "name": "typing-inspection",
+      "version": "0.4.5",
+      "purl": "pkg:pypi/typing-inspection@0.4.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7306933907768b0098784e56dfd678242f52383ff3e35c10a4c150539393d6ec"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/tzdata@2026.6",
+      "name": "tzdata",
+      "version": "2026.6",
+      "purl": "pkg:pypi/tzdata@2026.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8173da8700dd125e60c9caf7663d02ee3318851ee60d387b2b080f23a74a86a8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/urllib3@2.8.1",
+      "name": "urllib3",
+      "version": "2.8.1",
+      "purl": "pkg:pypi/urllib3@2.8.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d8b17e8dc39bab931424002d4d59ebdb82dd623f177a5971710c911baa90e6d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/uvicorn@0.58.0",
+      "name": "uvicorn",
+      "version": "0.58.0",
+      "purl": "pkg:pypi/uvicorn@0.58.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df447d346914b0797271b2a379470e3840de6b2dc0d2a0336e4c92872162a63a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/watchdog@7.1.1",
+      "name": "watchdog",
+      "version": "7.1.1",
+      "purl": "pkg:pypi/watchdog@7.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f96d72e98e45da68e77ae7e865466ce36ab81cc623007eeb58b394ec9ca1887c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/websockets@17.4",
+      "name": "websockets",
+      "version": "17.4",
+      "purl": "pkg:pypi/websockets@17.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "09b83a3c9da174e7f309c9052c45c06907b8011be1f22bdf58b4a1e26221d669"
+        }
+      ],
+      "properties": [
+        {
+          "name": "kalkan:dependency_tier",
+          "value": "transitive"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:generic/kalkan-ai@1.6.0",
+      "dependsOn": [
+        "pkg:pypi/keyring@25.7.0",
+        "pkg:pypi/openai@3.71.0",
+        "pkg:pypi/pandas@3.1.2",
+        "pkg:pypi/pydantic@2.14.4",
+        "pkg:pypi/pyside6@6.12.1",
+        "pkg:pypi/requests@2.34.2",
+        "pkg:pypi/streamlit@1.68.0"
+      ]
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "id": "CVE-2026-137940",
+      "source": {
+        "name": "PyPI / pip-audit"
+      },
+      "affects": [
+        {
+          "ref": "pkg:pypi/pillow@13.0.0"
+        }
+      ],
+      "analysis": {
+        "state": "not_affected",
+        "justification": "code_not_reachable",
+        "detail": "Transitive dependency via streamlit; no upstream fix version released yet. AST verification confirms kalkan_ai/ never imports PIL or PIL.ImageMath."
+      }
+    }
+  ]
+}

@@ -43,7 +43,8 @@ MAX_FINDINGS = 200
 MAX_SCAN_ITEMS = 250
 MAX_PREVIEW_LEN = 220
 
-_WILDCARD_BIND_ADDRS: frozenset[str] = frozenset({"0.0.0.0", "::", "::0", "*"})
+_IPV4_WILDCARD = "0.0.0.0"  # nosec B104  # noqa: S104 (detection constant, not socket bind)
+_WILDCARD_BIND_ADDRS: frozenset[str] = frozenset({_IPV4_WILDCARD, "::", "::0", "*"})
 
 _AI_DEFAULT_PORTS: dict[int, str] = {
     11434: "Ollama",

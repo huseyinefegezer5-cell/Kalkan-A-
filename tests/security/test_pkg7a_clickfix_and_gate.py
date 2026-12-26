@@ -250,17 +250,17 @@ class TestPkg7aVsCodeTasksScanner(unittest.TestCase):
 
 
 class TestPkg7aSecurityGate(unittest.TestCase):
-    def test_security_gate_core_s1_to_s10_and_missing_optional_tools(self) -> None:
-        # Patch shutil.which to None to deterministically verify graceful SKIPPED (tool missing)
-        with patch("scripts.security_gate.shutil.which", return_value=None):
+    def test_security_gate_core_s1_to_s10_and_fail_closed_missing_tools(self) -> None:
+        # In PAKET 9A+, S7-S9 are mandatory active gates and must FAIL closed if tools are missing
+        with patch("scripts.security_gate._resolve_python_tool_cmd", return_value=None):
             report = security_gate.run_security_gate(skip_tests=True, write_log=False)
 
-        self.assertEqual(report.overall_status, "PASS")
+        self.assertEqual(report.overall_status, "FAIL")
         by_id = {c.gate_id: c for c in report.checks}
         for req_id in ("S1", "S2", "S3", "S4", "S5", "S10"):
             self.assertEqual(by_id[req_id].status, "PASS", f"{req_id} failed: {by_id[req_id]}")
-        for opt_id in ("S7", "S8", "S9"):
-            self.assertEqual(by_id[opt_id].status, "SKIPPED (tool missing)")
+        for active_id in ("S7", "S8", "S9"):
+            self.assertEqual(by_id[active_id].status, "FAIL")
 
         # Verify findings log writer produces valid BiDi-clean markdown
         with tempfile.TemporaryDirectory() as tmp:
@@ -268,7 +268,7 @@ class TestPkg7aSecurityGate(unittest.TestCase):
             written = security_gate.write_findings_log(report, log_file)
             content = written.read_text(encoding="utf-8")
             self.assertIn("S1–S10 Güvenlik Kapısı Matrisi", content)
-            self.assertIn("SKIPPED (tool missing)", content)
+            self.assertIn("Bandit SAST (Active)", content)
 
     def test_gate_s2_and_s3_detect_violations_in_isolated_temp_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

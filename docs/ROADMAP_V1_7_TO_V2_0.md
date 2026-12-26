@@ -45,10 +45,10 @@
 - [x] `8D` — v1.8.0 Final uçtan uca test, çapraz kırmızı takım, açık kapatma → Canlı QA & `v1.8.0` Git Push
 
 ### v1.9.0 — Fuzzing, S7–S9 Araç Aktivasyonu, Birleşik Kanıt Paketi & Genel UX (Kaynak + Tag, EXE yok)
-- [ ] `9A` — `hypothesis` sürekli fuzzing (`prescan`, `clickfix_normalizer`, `custom_rule_engine`, `ioc_importer`, `vscode_tasks_scanner`, STIX/JSON) + `bandit`/`ruff`/`pip-audit` (`S7–S9`) kurulum ve zorunlu `PASS` + SBOM
-- [ ] `9B` — Birleşik çevrimdışı kanıt/rapor paketi (STIX 2.1 + zaman çizelgesi + BOD 26-04 triyaj + `MANIFEST_SHA256.json`) + TR/EN + rehber + Mini Red-Team
-- [ ] `9C` — Tüm 7 ana sayfa + Ayarlar + Onboarding genel UX sadeleştirme & "Nasıl Kullanılır" final cilası (sıfır kırpılma, sıfır özellik kaybı)
-- [ ] `9D` — v1.9.0 RC Final tam test, kalan `except Exception: pass` son denetimi, tüm `S1–S10` yeşil → Canlı QA & `v1.9.0` RC Git Push
+- [x] `9A` — `hypothesis` sürekli fuzzing (`prescan`, `clickfix_normalizer`, `custom_rule_engine`, `ioc_importer`, `vscode_tasks_scanner`, STIX/JSON) + `bandit`/`ruff`/`pip-audit` (`S7–S9`) kurulum ve zorunlu `PASS` + SBOM
+- [x] `9B` — Birleşik çevrimdışı kanıt/rapor paketi (STIX 2.1 + zaman çizelgesi + BOD 26-04 triyaj + `MANIFEST_SHA256.json`) + TR/EN + rehber + Mini Red-Team
+- [x] `9C` — Tüm 7 ana sayfa + Ayarlar + Onboarding genel UX sadeleştirme & "Nasıl Kullanılır" final cilası (sıfır kırpılma, sıfır özellik kaybı)
+- [x] `9D` — v1.9.0 RC Final tam test, kalan `except Exception: pass` son denetimi, tüm `S1–S10` yeşil → Canlı QA & `v1.9.0` RC Git Push
 
 ### v2.0.0 — Güvenli Dağıtım & Ana Sürüm (Final `Setup.exe` + `Portable.zip` + `SHA256SUMS`)
 - [ ] `2.0A` — İmzalı/doğrulanabilir sürüm manifesti, atomik güncelleme/geri dönüş koruması & veri koruyucu yükseltme + Mini Red-Team

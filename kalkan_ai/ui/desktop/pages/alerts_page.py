@@ -30,7 +30,11 @@ from kalkan_ai.core.i18n import I18nManager
 from kalkan_ai.services.timeline_correlator import CorrelatedTimeline, TimelineCorrelator
 from kalkan_ai.engines.incident_graph import GraphData, IncidentGraphBuilder
 from kalkan_ai.engines.mitre_mapper import MitrePlaybookMapper
-from kalkan_ai.reporting.case_bundle_exporter import CaseBundleExporter, sanitize_archive_filename
+from kalkan_ai.reporting.case_bundle_exporter import (
+    CaseBundleExporter,
+    sanitize_archive_filename,
+    verify_case_bundle_zip,
+)
 from kalkan_ai.reporting.incident_report_exporter import IncidentReportData, IncidentReportExporter
 from kalkan_ai.reporting.stix_exporter import Stix21Exporter
 from kalkan_ai.ui.desktop.helpers import (
@@ -151,9 +155,10 @@ class AlertsPage(QWidget):
 
         # Two-row responsive header prevents subtitle clipping by buttons at ~1000-1100px
         head_top = QHBoxLayout()
-        head_top.setSpacing(8)
+        head_top.setSpacing(10)
         self.title_label = QLabel("Uyarı Merkezi ve Olay Yönetimi")
         self.title_label.setProperty("role", "page-title")
+        self.title_label.setWordWrap(True)
         head_top.addWidget(self.title_label, 1)
 
         self.manage_allowlist_btn = QPushButton("Beyaz Listeyi Yönet")
@@ -682,8 +687,16 @@ class AlertsPage(QWidget):
 
         self.export_bundle_btn = QAction(escape_qt_mnemonic("Vaka Paketi (.zip) Dışa Aktar"), self.export_menu)
         self.export_bundle_btn.setEnabled(False)
+        self.export_bundle_btn.setToolTip(
+            "STIX 2.1, korelasyon zaman çizelgesi, BOD 26-04 5 adımlı triyaj, birleşik şema ve MANIFEST_SHA256.json içeren çevrimdışı kanıt paketi"
+        )
         self.export_bundle_btn.triggered.connect(lambda: self.export_selected_case_bundle())
         self.export_menu.addAction(self.export_bundle_btn)
+
+        self.verify_bundle_btn = QAction(escape_qt_mnemonic("Kanıt Paketini (.zip) Doğrula"), self.export_menu)
+        self.verify_bundle_btn.setEnabled(True)
+        self.verify_bundle_btn.triggered.connect(lambda: self.verify_case_bundle_file())
+        self.export_menu.addAction(self.verify_bundle_btn)
 
         self.export_menu_btn.setMenu(self.export_menu)
         bottom_bar.addWidget(self.export_menu_btn)
@@ -1163,6 +1176,7 @@ class AlertsPage(QWidget):
                 tags=self._last_tags,
                 tasks=self._last_tasks,
                 timeline=self._last_timeline,
+                playbook_progress=dict(self.mitre_panel._progress),
                 lang=lang,
                 demo_mode=self._demo_mode,
             )
@@ -1181,6 +1195,43 @@ class AlertsPage(QWidget):
                 "warning",
             )
             return None
+
+    def verify_case_bundle_file(self, *, file_path: str | None = None) -> tuple[bool, list[str]]:
+        """Verify an offline `.zip` Unified Evidence Bundle (Zip-Slip, STIX 2.1, BOD 26-04, SHA-256)."""
+        target = file_path
+        if not target:
+            dlg_title = self._tr(
+                "report.dialog_title_verify_bundle",
+                "Doğrulanacak Kanıt Paketini (.zip) Seçin",
+            )
+            picked, _ = QFileDialog.getOpenFileName(self, dlg_title, "", "ZIP (*.zip)")
+            if not picked:
+                return False, []
+            target = picked
+
+        ok, errs = verify_case_bundle_zip(target)
+        safe_name = sanitize_ui_text(Path(target).name, max_len=80)
+        if ok:
+            self.export_feedback.emit(
+                self._tr(
+                    "report.bundle_verify_ok",
+                    "Kanıt paketi doğrulandı (STIX 2.1 + Zaman Çizelgesi + BOD 26-04 + SHA-256): {name}",
+                    name=safe_name,
+                ),
+                "success",
+            )
+        else:
+            detail = sanitize_ui_text("; ".join(errs[:2]), max_len=160)
+            self.export_feedback.emit(
+                self._tr(
+                    "report.bundle_verify_fail",
+                    "Kanıt paketi doğrulaması başarısız ({count} sorun): {detail}",
+                    count=len(errs),
+                    detail=detail,
+                ),
+                "warning",
+            )
+        return ok, errs
 
     def _update_mitre_tab_title(self, count: int) -> None:
         if self._i18n is not None:
@@ -2178,6 +2229,8 @@ class AlertsPage(QWidget):
         self.export_pdf_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_pdf")))
         self.export_stix_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_stix")))
         self.export_bundle_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_export_bundle")))
+        self.export_bundle_btn.setToolTip(i18n.tr("report.bundle_tooltip"))
+        self.verify_bundle_btn.setText(escape_qt_mnemonic(i18n.tr("report.btn_verify_bundle")))
 
         # Refresh filter pill texts with counts & re-render table preserving selection
         counts = {"ALL": len(self._records), "NEW": 0, "INVESTIGATING": 0, "RESOLVED": 0, "FALSE_POSITIVE": 0}

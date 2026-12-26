@@ -5,10 +5,15 @@ LM Studio status and background IMAP scans toggled an invisible progress bar on 
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
+
+from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
+
+logger = logging.getLogger(__name__)
 
 TRAY_SETTINGS_KEY = "tray_notifications_config"
 DEFAULT_NOTIFICATION_COOLDOWN_SECONDS = 120
@@ -87,8 +92,8 @@ class TrayPreferencesController(QObject):
         if persist and self._settings_repo is not None and not self._demo_mode:
             try:
                 self._settings_repo.set(TRAY_SETTINGS_KEY, normalized.to_dict())
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not persist tray preferences: %s", sanitize_exception_for_log(exc))
         self.preferences_changed.emit(normalized)
         return normalized
 

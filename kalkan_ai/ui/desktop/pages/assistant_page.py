@@ -61,6 +61,7 @@ class AssistantPage(QWidget):
 
         self.title_label = QLabel("Yerel SOC Asistanı")
         self.title_label.setProperty("role", "page-title")
+        self.title_label.setWordWrap(True)
         root.addWidget(self.title_label)
 
         self.subtitle_label = QLabel(

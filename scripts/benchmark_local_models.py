@@ -327,7 +327,8 @@ def evaluate_model(
                 ttft = 0.01
                 elapsed = 0.02
             else:
-                assert client is not None
+                if client is None:
+                    raise RuntimeError("Local LLM client is not initialized.")
                 first_token_ts: list[float] = []
 
                 def _on_tok(_tok: str) -> None:

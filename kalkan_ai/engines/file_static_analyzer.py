@@ -562,8 +562,8 @@ class FileStaticAnalyzer:
 
         # 2. Single-pass read-only chunked streaming: hashes + byte histogram + bounded 2 MB sample
         sha256_h = hashlib.sha256()
-        sha1_h = hashlib.sha1()
-        md5_h = hashlib.md5()
+        sha1_h = hashlib.sha1(usedforsecurity=False)
+        md5_h = hashlib.md5(usedforsecurity=False)
         byte_counts: Counter[int] = Counter()
         total_read = 0
         bounded_chunks: list[bytes] = []

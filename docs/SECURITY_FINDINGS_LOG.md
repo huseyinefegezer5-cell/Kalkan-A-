@@ -1,8 +1,8 @@
 # KALKAN AI — Sürekli Güvenlik Kapısı Bulguları (SECURITY FINDINGS LOG)
 
-**Son Çalıştırma (UTC):** `2026-12-26T15:45:02Z`  
+**Son Çalıştırma (UTC):** `2026-12-26T17:00:13Z`  
 **Genel Durum:** **PASS**  
-**Özet:** `7` PASS/WARN · `0` FAIL · `3` SKIPPED
+**Özet:** `10` PASS/WARN · `0` FAIL · `0` SKIPPED
 
 ---
 
@@ -10,15 +10,15 @@
 
 | Kapı | Kontrol | Durum | Özet | Süre (ms) |
 |---|---|---|---|---|
-| **S1** | py_compile & shell=True Gate | `PASS` | 251/251 Python files compiled cleanly (0 shell=True) | 984.6 |
-| **S2** | services/ AST & Network/SSRF Gate | `PASS` | 15 service/incident modules verified (0 forbidden imports, 0 DDL, 0 unsafe SSRF/0.0.0.0) | 367.7 |
-| **S3** | except: pass Anti-Pattern Scan | `PASS` | 0 bare `except:` across 158 files (36 advisory `except Exception: pass` tracked) | 342.5 |
-| **S4** | i18n Parity (tr.json == en.json) | `PASS` | 753/753 keys verified (0 missing, 0 empty, 0 placeholder mismatch) | 1.2 |
-| **S5** | Prescan 221/221 & SQLi AST Gate | `PASS` | 221/221 correct (accuracy=1.0000, FPR=0.0000, 0 unsafe SQL) | 1263.6 |
-| **S6** | Targeted Security Regression Tests | `PASS` | Ran 131 tests in 4.415s \| OK | 6892.0 |
-| **S7** | Bandit SAST (Optional) | `SKIPPED (tool missing)` | `bandit` not installed in PATH — skipped gracefully | 1.0 |
-| **S8** | pip-audit Dependency Scan (Optional) | `SKIPPED (tool missing)` | `pip-audit` not installed in PATH — skipped gracefully | 1.5 |
-| **S9** | Ruff Lint/Security (Optional) | `SKIPPED (tool missing)` | `ruff` not installed in PATH — skipped gracefully | 2.0 |
+| **S1** | py_compile & shell=True Gate | `PASS` | 256/256 Python files compiled cleanly (0 shell=True) | 946.2 |
+| **S2** | services/ AST & Network/SSRF Gate | `PASS` | 15 service/incident modules verified (0 forbidden imports, 0 DDL, 0 unsafe SSRF/0.0.0.0) | 352.0 |
+| **S3** | except: pass Anti-Pattern Scan | `PASS` | 0 bare `except:` across 159 files (18 advisory `except Exception: pass` tracked) | 321.2 |
+| **S4** | i18n Parity (tr.json == en.json) | `PASS` | 758/758 keys verified (0 missing, 0 empty, 0 placeholder mismatch) | 1.3 |
+| **S5** | Prescan 221/221 & SQLi AST Gate | `PASS` | 221/221 correct (accuracy=1.0000, FPR=0.0000, 0 unsafe SQL) | 1275.2 |
+| **S6** | Targeted Security Regression Tests | `PASS` | Ran 162 tests in 19.231s \| OK | 21669.0 |
+| **S7** | Bandit SAST (Active) | `PASS` | bandit SAST completed on kalkan_ai/ (0 Medium/High issues) | 2513.6 |
+| **S8** | pip-audit & CycloneDX SBOM (Active) | `PASS` | pip-audit 0 actionable CVEs (1 VEX not_affected) · SBOM CycloneDX 1.5 valid (89 components) | 1340.3 |
+| **S9** | Ruff Security (--select S, Active) | `PASS` | ruff --select S completed on kalkan_ai/ & scripts/ (0 security issues) | 76.4 |
 | **S10** | Shield/GGUF Locks & Findings Log | `PASS` | OWASP/GGUF locks active · written to SECURITY_FINDINGS_LOG.md | 0.0 |
 
 ---
@@ -37,10 +37,10 @@
 - `kalkan_ai\ai\local_llm.py:340: broad `except Exception: pass``
 - `kalkan_ai\database\connection.py:211: broad `except Exception: pass``
 - `kalkan_ai\email\email_connector.py:50: broad `except Exception: pass``
-- `kalkan_ai\endpoint\hardware_probe.py:72: broad `except Exception: pass``
-- `kalkan_ai\endpoint\hardware_probe.py:57: broad `except Exception: pass``
 - `kalkan_ai\intelligence\external_reputation.py:555: broad `except Exception: pass``
 - `kalkan_ai\intelligence\scheduled_intel_sync.py:106: broad `except Exception: pass``
+- `kalkan_ai\intelligence\url_unshortener.py:463: broad `except Exception: pass``
+- `kalkan_ai\intelligence\url_unshortener.py:368: broad `except Exception: pass``
 
 ---
 
@@ -73,3 +73,13 @@
 | **P8D-01** | 8B Eğik Çizgi (`/`) & Köşeli IPv6 (`[::]`) Atlatma Yaması | `exposure_persistence_hunter.py` içinde infostealer/kalıcılık yol regex'lerinde eğik çizgi (`/`) desteği (`[\/]`) ve `classify_listen_bind_address()` içinde `[::]` / `[::ffff:0.0.0.0]` köşeli parantezli IPv6 wildcard tespiti | **KAPATILDI** |
 | **P8D-02** | SOC Asistanı EN Fallback & Kalkan Telemetrisi Yaması | `SocAssistant._build_deterministic_fallback()` için tam `lang="en"` deterministik özet paritesi ve çevrimdışı/şema/anlatım koruma geri dönüşlerinde `rag_injection_detected`, `pii_masked_count`, `staged_summarization_used` ve `context_budget_profile` alanlarının korunması | **KAPATILDI** |
 | **P8D-03** | v1.8.0 Final Çapraz Kırmızı Takım (`8A+8B+8C+v1.7.0`) & UI Duman Testi | 8B→7C→8C, 8A+7A+7B+Demo DB izolasyonu, 8C+7D fail-closed ve tüm v1.8.0 ekranlarında offscreen TR↔EN + Açık/Koyu tema duman testi `test_pkg8d_v180_final_audit.py` ile kalıcı olarak kilitlendi | **KAPATILDI** |
+| **P9A-01** | `hypothesis` Sürekli Fuzzing + CSV CR & STIX Taşma Yamaları | `prescan`, `clickfix_normalizer`, `custom_rule_engine`, `ioc_importer`, `vscode_tasks_scanner` ve `stix_exporter` fuzzing paketi (`test_pkg9a_fuzzing_and_s7_s9_sbom.py`); Hypothesis tarafından yakalanan `ioc_importer.parse_csv_text()` çıplak `\r` (`_csv.Error`) çökmesi (`newline=""` + `csv.Error` karantinası) ve `stix_exporter.format_stix_timestamp()` uç ISO-8601 `OverflowError` yaması | **KAPATILDI** |
+| **P9A-02** | S7–S9 Zorunlu Aktif Kapılar (`bandit`, `pip-audit`, `ruff --select S`) | `file_static_analyzer.py` (`usedforsecurity=False`), `main_window.py` (`sha256`), `hardware_probe.py` (`shutil.which` tam yol) ve `benchmark_local_models.py` (`RuntimeError`) yamaları + `pyproject.toml` ile S7/S8/S9 fail-closed aktif `PASS` | **AKTİF** |
+| **P9A-03** | Çevrimdışı CycloneDX 1.5 SBOM & AST Doğrulamalı VEX | `scripts/generate_sbom.py` ile BiDi/symlink/path-traversal korumalı `docs/SBOM.cdx.json` üretimi ve `CVE-2026-137940` (`pillow 13.0.0`, `PIL.ImageMath` AST erişilemezlik kanıtı) VEX kaydı | **AKTİF** |
+| **P9B-01** | Birleşik Çevrimdışı Kanıt Paketi Şeması (`v2.0`) | `CaseBundleExporter` içinde `stix21_bundle.json`, `incident_report.html`, `timeline.json`, `bod2604_triage.json` (5 adımlı adli triyaj), `case_metadata_and_notes.json`, `unified_evidence_bundle.json` ve `MANIFEST_SHA256.json` tek pakette birleştirildi | **KAPATILDI** |
+| **P9B-02** | Arşiv Bütünlüğü, Zip-Bomb & Sır/BiDi Redaksiyon Sertleştirmesi | `verify_case_bundle_zip()` içine üye sayısı (`<=20`), 50 MB Zip-Bomb sınırı, çapraz `unified_evidence_bundle.json` SHA-256 doğrulaması, BiDi/Bearer/URL-secret redaksiyonu ve symlink yazım reddi eklendi | **KAPATILDI** |
+| **P9B-03** | Çevrimdışı Paket Doğrulama UI, TR/EN & Rehber | `AlertsPage` Dışa Aktar menüsüne sade `Kanıt Paketini (.zip) Doğrula` / `Verify Evidence Bundle (.zip)` aksiyonu, BOD 26-04 ilerleme aktarımı, `tr.json == en.json` (`758/758`) ve rehber senkronu (`test_pkg9b_unified_evidence_bundle.py`) | **KAPATILDI** |
+| **P9C-01** | 7 Ana Sayfa + Ayarlar + Onboarding Sıfır Kırpılma & Çift Çerçeve Temizliği | `CveIntelPage` 2 satırlı ferah arama çubuğu, tüm 7 sayfada `wordWrap` başlık/yol koruması (`SocLogsPage` uzun SQLite yolu dahil), `SettingsDialog` (`840x640`) çerçevesiz `NoFrame` kaydırma alanları ve `OnboardingWizardDialog` (`620x400`) kompakt düzeni | **KAPATILDI** |
+| **P9C-02** | "Nasıl Kullanılır" Final Cilası & UI Kırmızı Takım Kilidi | `tr.json`/`en.json` rehber metinlerinden eski `v1.5.0`/`v1.7.0` sabitleri temizlendi, v1.7–v1.9 tüm modüller eklendi; `PlainText`/BiDi/980x660/TR↔EN/Açık-Koyu tema/Demo DB izolasyonu `test_pkg9c_ux_polish_and_guide.py` ile kilitlendi | **KAPATILDI** |
+| **P9D-01** | Kalan `except Exception: pass` Son Denetimi & Redaksiyonlu Loglama | Tüm 36 blok denetlendi: `main_window.py` (8), `theme_manager.py` (4), `hardware_probe.py` (2), `i18n_controller.py`, `ui_state.py`, `settings_dialog.py` ve `tray_manager.py` içindeki 18 operasyonel blok `sanitize_exception_for_log()` debug loglamasıyla yamalandı; yalnızca 18 saf teardown/close/callback bloğu kaldı ve AST üst sınır kilidi (`<=18`) konuldu | **KAPATILDI** |
+| **P9D-02** | v1.9.0 RC Final Çapraz Kırmızı Takım (`9A+9B+9C+9D`) & Tüm `S1–S10` Yeşil | ClickFix+BOD 26-04+Birleşik Kanıt Paketi+SBOM uçtan uca zinciri, aktif `S1–S10 PASS`, sessiz hata mandalı ve 7 sayfa + Ayarlar + Onboarding offscreen TR↔EN/Açık-Koyu duman testi `test_pkg9d_v190_rc_final_audit.py` ile kilitlendi | **KAPATILDI** |

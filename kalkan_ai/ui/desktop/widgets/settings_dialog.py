@@ -1,6 +1,7 @@
 """Categorical Settings dialog with 5 sidebar sections & interactive 'How to Use' guide (PAKET 3J)."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from typing import Any
@@ -36,6 +37,7 @@ from kalkan_ai.core.config import (
     OLLAMA_DEFAULT_URL,
 )
 from kalkan_ai.core.i18n import I18nManager
+from kalkan_ai.engines.prompt_rag_shield import sanitize_exception_for_log
 from kalkan_ai.endpoint.active_sentinel import ALLOWED_IMAP_INTERVAL_MINUTES, SentinelConfig
 from kalkan_ai.intelligence.scheduled_intel_sync import (
     ALLOWED_INTEL_SYNC_INTERVALS,
@@ -122,8 +124,8 @@ class SettingsDialog(QDialog):
         self._rules_status_is_default: bool = True
         self._guide_cards: list[tuple[GlassCard, QLabel, QLabel, str]] = []
 
-        self.setMinimumSize(680, 520)
-        self.resize(780, 590)
+        self.setMinimumSize(720, 540)
+        self.resize(840, 640)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -191,6 +193,7 @@ class SettingsDialog(QDialog):
     @staticmethod
     def _wrap_scroll(inner: QWidget) -> QScrollArea:
         sa = QScrollArea()
+        sa.setFrameShape(QScrollArea.Shape.NoFrame)
         sa.setWidgetResizable(True)
         sa.setWidget(inner)
         return sa
@@ -1045,8 +1048,11 @@ class SettingsDialog(QDialog):
         if not self._demo_active and self._settings_repo is not None:
             try:
                 self._settings_repo.set(LLM_BACKEND_SETTINGS_KEY, backend)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug(
+                    "Could not persist LLM backend setting: %s",
+                    sanitize_exception_for_log(exc),
+                )
         self.llm_backend_selected.emit(backend)
 
     def _emit_tray_preferences(self, *_args) -> None:
